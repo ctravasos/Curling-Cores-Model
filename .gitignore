@@ -1,0 +1,7 @@
+data/
+site/
+.Rproj.user/
+.Rhistory
+.RData
+Curling.html
+*_files/

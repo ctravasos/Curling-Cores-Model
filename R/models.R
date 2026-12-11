@@ -1,0 +1,120 @@
+# Fitted models that feed the engine.
+#  1. End model: P(signed end result from the hammer team's view | rating edge)
+#  2. Concession model: P(trailing team concedes before end k | deficit, ends left, hammer)
+
+library(nnet)
+
+END_LEVELS <- c("-3", "-2", "-1", "0", "1", "2", "3", "4")  # -3 = steal 3+, 4 = 4+
+
+# Build the end-level training table: one row per played end with known hammer.
+# `history` comes from run_elo() and holds pregame ratings for each game.
+build_end_data <- function(ends, games, history) {
+  e <- ends[ends$played & !is.na(ends$hammer_a), ]
+  e <- merge(e, history[, c("match_id", "rating_a", "rating_b")], by = "match_id")
+  e <- merge(e, games[, c("match_id", "n_reg_ends")], by = "match_id")
+  e <- e[order(e$match_id, e$end), ]
+
+  # Score difference from the hammer team's view at the START of the end
+  e$cum_a <- ave(e$pts_a, e$match_id, FUN = function(x) c(0, head(cumsum(x), -1)))
+  e$cum_b <- ave(e$pts_b, e$match_id, FUN = function(x) c(0, head(cumsum(x), -1)))
+  e$diff_h <- ifelse(e$hammer_a, e$cum_a - e$cum_b, e$cum_b - e$cum_a)
+  e$edge   <- ifelse(e$hammer_a, e$rating_a - e$rating_b, e$rating_b - e$rating_a)
+
+  x <- ifelse(e$hammer_a, e$pts_a - e$pts_b, e$pts_b - e$pts_a)
+  x <- pmin(pmax(x, -3), 4)
+  e$result <- factor(as.character(x), levels = END_LEVELS)
+  e$ends_left <- e$n_reg_ends - e$end + 1
+  e
+}
+
+# v1 end model: multinomial on rating edge only (scaled by 100 for stability).
+fit_end_model <- function(end_data) {
+  end_data$edge100 <- end_data$edge / 100
+  multinom(result ~ edge100, data = end_data, trace = FALSE)
+}
+
+# Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
+make_end_dist <- function(model, edge) {
+  p <- predict(model, newdata = data.frame(edge100 = edge / 100), type = "probs")
+  p <- p[END_LEVELS]; p[is.na(p)] <- 0
+  p <- p / sum(p)
+  function(k, diff_h) p
+}
+
+# Concession training table: one row per (game, end k >= 2) where the score
+# is not tied going into end k. Outcome = game was conceded right before end k.
+build_concede_data <- function(ends, games) {
+  e <- ends[!ends$extra, ]
+  e <- e[order(e$match_id, e$end), ]
+  out <- lapply(split(e, e$match_id), function(g) {
+    n_reg <- games$n_reg_ends[games$match_id == g$match_id[1]]
+    played_through <- max(g$end[g$played])
+    cum <- cumsum(g$pts_a - g$pts_b)
+    ks <- 2:n_reg
+    ks <- ks[ks <= played_through + 1]          # states actually reached
+    if (!length(ks)) return(NULL)
+    d <- cum[ks - 1]
+    h <- if (all(is.na(g$hammer_a))) rep(NA, length(ks)) else g$hammer_a[pmin(ks, nrow(g))]
+    # hammer going into end k: the hammer_a column is defined for played ends;
+    # for the conceded end k = played_through + 1, derive it from end k-1's result
+    if (!all(is.na(g$hammer_a))) {
+      prev <- ks - 1
+      h <- ifelse(g$pts_a[prev] > 0, FALSE, ifelse(g$pts_b[prev] > 0, TRUE, g$hammer_a[prev]))
+    }
+    data.frame(match_id = g$match_id[1], k = ks, deficit = abs(d),
+               ends_left = n_reg - ks + 1,
+               trailer_hammer = ifelse(d < 0, h, !h),
+               conceded = ks == played_through + 1 & played_through < n_reg)
+  })
+  out <- do.call(rbind, out)
+  out[out$deficit > 0, ]
+}
+
+# Concession model. Two shape constraints keep it sensible where data is thin:
+#  - no interaction term, so P(concede) always rises with the deficit and
+#    falls with ends left (as long as the fitted signs are right, which we check)
+#  - no concessions before the earliest end seen in the data (min_end)
+fit_concede_model <- function(cd) {
+  cd <- cd[!is.na(cd$trailer_hammer), ]
+  m <- glm(conceded ~ deficit + ends_left + trailer_hammer,
+           family = binomial, data = cd)
+  b <- coef(m)
+  if (b["deficit"] <= 0 || b["ends_left"] >= 0)
+    warning("Concession model has unexpected signs: check the data. ",
+            "deficit=", round(b["deficit"], 3), " ends_left=", round(b["ends_left"], 3))
+  m$min_end <- if (any(cd$conceded)) min(cd$k[cd$conceded]) else Inf
+  # Down-1 "concessions" are misread last-end blanks (see infer_ends_played), so floor at 2
+  m$min_deficit <- if (any(cd$conceded)) max(2, min(cd$deficit[cd$conceded])) else Inf
+  m
+}
+
+# Precomputes a lookup table (deficit x ends_left x hammer) so the engine
+# doesn't call predict() thousands of times.
+concede_table <- function(model, max_def = 30, max_left = 12) {
+  grid <- expand.grid(deficit = 1:max_def, ends_left = 1:max_left,
+                      trailer_hammer = c(FALSE, TRUE))
+  p <- predict(model, newdata = grid, type = "response")
+  array(p, c(max_def, max_left, 2))   # [deficit, ends_left, hammer + 1]
+}
+
+make_concede_fn <- function(model, max_def = 30, max_left = 12) {
+  min_end <- model$min_end; min_def <- model$min_deficit
+  tab <- concede_table(model, max_def, max_left)
+  function(k, deficit, ends_left, trailer_hammer) {
+    if (k < min_end || deficit < min_def) return(0)
+    tab[min(deficit, max_def), min(max(ends_left, 1), max_left), trailer_hammer + 1L]
+  }
+}
+
+# Table of observed vs. predicted concession rates by deficit and ends left.
+concede_calibration <- function(model, cd) {
+  cd <- cd[!is.na(cd$trailer_hammer), ]
+  cd$pred <- predict(model, newdata = cd, type = "response")
+  cd$pred[cd$k < model$min_end | cd$deficit < model$min_deficit] <- 0
+  cd$deficit_bin <- pmin(cd$deficit, 6)
+  agg <- aggregate(cbind(n = 1, observed = conceded, predicted = pred) ~ deficit_bin + ends_left,
+                   data = cd, FUN = sum)
+  agg$observed  <- round(agg$observed / agg$n, 3)
+  agg$predicted <- round(agg$predicted / agg$n, 3)
+  agg[order(agg$ends_left, agg$deficit_bin), ]
+}
