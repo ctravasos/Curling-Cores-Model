@@ -2,16 +2,19 @@
 
 **Live site: [ctravasos.github.io/Curling-Cores-Model](https://ctravasos.github.io/Curling-Cores-Model/)**
 
-Fair prices for curling **moneylines, spreads and totals**, pregame and live end by end. Built from game results
-only; no sportsbook lines go in. A static site rebuilt automatically several times a day.
+Fair prices for curling **moneylines, spreads, totals and tournament outrights**, pregame and live end by end, for
+men's, women's and **mixed doubles**. Built from game results only; no sportsbook lines go in. A static site rebuilt
+automatically several times a day.
 
 ## What's on the site
 
-- **Games**: every upcoming Grand Slam game with confirmed line-ups, priced pregame (hammer not yet decided = 50/50 blend).
+- **Tournaments**: pick an event (live, upcoming or recent). Each event page leads with **outrights**: every team's chance
+  to make the playoffs, reach the semis and final, and win, as probability and fair American odds, from 10,000
+  simulations of the rest of the event. Below that, every game by day with pregame prices (or the final score).
 - **Price a game**: pick any two teams or open an upcoming game, set first-end hammer, then fill in the linescore
   end by end. Moneyline, spreads (±1.5 to ±3.5) and totals update to the state after each completed end, alongside
   the pregame price and the full final-margin distribution. The state is in the URL, so a priced game can be shared.
-- **Ratings**: team and player Elo, men and women.
+- **Ratings**: team and player Elo for men and women; country-pair Elo for mixed doubles.
 
 ## How it works
 
@@ -22,25 +25,33 @@ only; no sportsbook lines go in. A static site rebuilt automatically several tim
    rating gap.
 3. **Concession model.** Logistic model for the trailing team shaking hands before each end, by deficit, ends left and
    hammer. About half of games end in a concession, so spreads and totals settle on the score at the handshake.
-4. **Exact engine.** The state (end, both scores, hammer) is pushed forward end by end: a scorer gives up hammer, a
-   blank keeps it, ties go to extra ends. The exact final-score distribution gives every price, as a probability and
-   fair American odds.
+4. **Exact engine.** The state (end, both scores, hammer) is pushed forward end by end: a scorer gives up hammer; a
+   blank keeps it in 4-player but passes it in mixed doubles; ties go to extra ends. The exact final-score distribution
+   gives every price, as a probability and fair American odds.
+5. **Outrights.** Remaining round-robin games are drawn from the engine's win probabilities (finished results locked in),
+   standings decide the playoff field, and the bracket is played out. The format (how many qualify, byes, pools) is
+   read from each event's schedule.
+6. **Mixed doubles** has its own Elo, end model and concession model. The World Curling feed has no athlete names, so
+   each country's pair is rated as one team.
 
 The engine runs in the browser ([`web/static/js/engine.js`](web/static/js/engine.js)), a port of
 [`R/engine.R`](R/engine.R); [`tests/parity.R`](tests/parity.R) checks both give the same prices on every build.
 
-**Data**: [Grand Slam of Curling](https://www.thegrandslamofcurling.com) match JSON from October 2024: end-by-end
-linescores, first-end hammer and line-ups with player IDs.
+**Data**: [Grand Slam of Curling](https://www.thegrandslamofcurling.com) match JSON from October 2024 (end-by-end
+linescores, first-end hammer, line-ups with player IDs), and the [World Curling](https://livescores.worldcurling.org)
+live-scoring API for mixed doubles (World Championships and qualifiers, 2025-26 onward).
 
 ## Files
 
 | File | What it does |
 |---|---|
-| [`R/gsoc.R`](R/gsoc.R) | downloads and parses games; infers concessions and hammer by end |
+| [`R/gsoc.R`](R/gsoc.R) | Grand Slam: downloads and parses games; infers concessions and hammer by end |
+| [`R/wcf.R`](R/wcf.R) | World Curling mixed doubles: downloads sessions and schedules, parses games |
+| [`R/events.R`](R/events.R) | groups games into tournaments and reads each event's playoff format |
 | [`R/ratings.R`](R/ratings.R) | player Elo |
 | [`R/models.R`](R/models.R) | end model and concession model |
 | [`R/engine.R`](R/engine.R) | exact final-score distribution, prices, American odds |
-| [`R/fit.R`](R/fit.R), [`R/export.R`](R/export.R) | fit everything; write `site/data/model.json` for the browser |
+| [`R/fit.R`](R/fit.R), [`R/export.R`](R/export.R) | fit both formats; write `site/data/model.json` for the browser |
 | [`web/`](web/) | the site: HTML, CSS, browser engine and app |
 | [`run.R`](run.R) | `update`, `build`, `serve` |
 | [`Curling.Rmd`](Curling.Rmd) | research notebook: data checks, model diagnostics, benchmarks |
@@ -49,7 +60,7 @@ linescores, first-end hammer and line-ups with player IDs.
 ## Running locally
 
 ```bash
-Rscript run.R update   # first run downloads ~1,800 games (~10 min), then only new / unfinished ones
+Rscript run.R update   # first run downloads ~1,800 Grand Slam games + mixed doubles (~15 min), then only new / unfinished
 Rscript run.R build    # fits the model and renders the site into site/
 Rscript run.R serve    # preview at http://localhost:8000
 ```

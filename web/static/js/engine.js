@@ -27,7 +27,8 @@
 
   // Distribution over final (scoreA, scoreB). Returns a flat Float64Array of S*S, index a*S + b.
   // start = {end, a, b, hammerA}; distA/distB = endDist() for when A / B has hammer.
-  function simulateFinal(endsTotal, start, distA, distB, concede, maxScore, maxExtra = 3) {
+  // blankKeeps: true = 4-player (blank keeps hammer); false = mixed doubles (blank passes it)
+  function simulateFinal(endsTotal, start, distA, distB, concede, maxScore, maxExtra = 3, blankKeeps = true) {
     const S = maxScore + 1;
     const idx = (a, b, h) => (h * S + a) * S + b;   // h: 0 = A has hammer, 1 = B
     let P = new Float64Array(2 * S * S);
@@ -71,7 +72,8 @@
             if (h === 0) { na = a + Math.max(x, 0); nb = b + Math.max(-x, 0); }
             else { nb = b + Math.max(x, 0); na = a + Math.max(-x, 0); }
             na = Math.min(na, maxScore); nb = Math.min(nb, maxScore);
-            const nh = x === 0 ? h : x > 0 ? 1 - h : h;   // scorer gives up hammer; blank keeps it
+            // scorer gives up hammer; a blank keeps it (4-player) or passes it (doubles)
+            const nh = x === 0 ? (blankKeeps ? h : 1 - h) : x > 0 ? 1 - h : h;
             Pn[idx(na, nb, nh)] += m * p;
           }
         }
@@ -93,15 +95,15 @@
     return s / lineup.length;
   }
 
-  // Main entry. state = {end, a, b, hammer: "a" | "b" | null}; ratings = {a, b}.
+  // Main entry. M = one format's model (data.models.team or data.models.mixed).
+  // state = {end, a, b, hammer: "a" | "b" | null}; ratings = {a, b}.
   // hammer null -> 50/50 blend (before the coin toss / draw-to-the-button).
-  function priceGame(data, ratings, state, opts = {}) {
-    const M = data.model;
+  function priceGame(M, ratings, state, opts = {}) {
     const endsTotal = opts.endsTotal || M.ends_total;
     const distA = endDist(M, ratings.a - ratings.b);
     const distB = endDist(M, ratings.b - ratings.a);
     const run = (hA) => simulateFinal(endsTotal, { end: state.end, a: state.a, b: state.b, hammerA: hA },
-                                      distA, distB, M.concede, M.max_score);
+                                      distA, distB, M.concede, M.max_score, 3, M.blank_keeps !== false);
     let final;
     if (state.hammer === "a") final = run(true);
     else if (state.hammer === "b") final = run(false);
@@ -142,7 +144,101 @@
     return r > 0 ? "+" + r : String(r);
   }
 
-  const api = { endDist, simulateFinal, priceGame, teamRating, american, fmtAmerican, summarise };
+  // ------------------------------------------------------------------ Outrights
+  // Monte Carlo of a whole tournament. Each game's win probability comes from the exact
+  // engine (pregame, hammer 50/50), cached per pair, so the simulation itself is cheap.
+  //
+  // ev = {
+  //   teams: [{id, name, rating}],
+  //   games: [{a, b, stage: "rr" | "qf" | "sf" | "f", winner: id | null, group?}],  // known RR + finished playoff results
+  //   format: {qualify: 6, byes: 2}   // top `qualify` from the round robin; seeds 1..byes skip the QF
+  // }
+  // Returns {id: {win, final, semi, playoffs}} as probabilities.
+  function simulateTournament(M, ev, nSims = 10000, rng = Math.random) {
+    const ids = ev.teams.map((t) => t.id);
+    const rating = Object.fromEntries(ev.teams.map((t) => [t.id, t.rating]));
+    const pCache = {};
+    const pWin = (a, b) => {      // P(a beats b)
+      const k = a + "|" + b;
+      if (pCache[k] === undefined) {
+        const p = priceGame(M, { a: rating[a], b: rating[b] }, { end: 1, a: 0, b: 0, hammer: null }).pA;
+        pCache[k] = p; pCache[b + "|" + a] = 1 - p;
+      }
+      return pCache[k];
+    };
+    const play = (a, b) => (rng() < pWin(a, b) ? a : b);
+    const fmt = ev.format || { qualify: 6, byes: 2 };
+    const groups = [...new Set(ev.teams.map((t) => t.group || "all"))];
+    const groupOf = Object.fromEntries(ev.teams.map((t) => [t.id, t.group || "all"]));
+
+    // Known playoff results by stage (if the playoffs have started)
+    const known = { qf: [], sf: [], f: [] };
+    ev.games.filter((g) => g.stage !== "rr" && g.winner != null).forEach((g) => known[g.stage] && known[g.stage].push(g));
+    const rrGames = ev.games.filter((g) => g.stage === "rr");
+    const rrDone = rrGames.every((g) => g.winner != null);
+    const seedsKnown = ev.seeds && ev.seeds.length ? ev.seeds : null;   // fixed seeding once the RR is over
+
+    const out = Object.fromEntries(ids.map((id) => [id, { win: 0, final: 0, semi: 0, playoffs: 0 }]));
+    for (let s = 0; s < nSims; s++) {
+      let seeds;
+      if (seedsKnown) seeds = seedsKnown;
+      else {
+        const w = Object.fromEntries(ids.map((id) => [id, 0]));
+        for (const g of rrGames) w[g.winner != null ? g.winner : play(g.a, g.b)]++;
+        // Rank by wins; ties broken at random (stand-in for draw-shot challenge / head-to-head)
+        const tieKey = Object.fromEntries(ids.map((id) => [id, rng()]));
+        const rank = (arr) => arr.sort((x, y) => w[y] - w[x] || tieKey[y] - tieKey[x]);
+        if (groups.length > 1) {
+          // Pools: interleave pool standings so pool winners seed first
+          const per = groups.map((g) => rank(ids.filter((id) => groupOf[id] === g)));
+          seeds = [];
+          for (let i = 0; seeds.length < ids.length; i++) per.forEach((p) => p[i] !== undefined && seeds.push(p[i]));
+        } else seeds = rank([...ids]);
+      }
+      const q = seeds.slice(0, fmt.qualify);
+      q.forEach((id) => out[id].playoffs++);
+      const byes = q.slice(0, fmt.byes), rest = q.slice(fmt.byes);
+      // Quarterfinals: best remaining vs worst remaining
+      const qfWinners = [];
+      for (let i = 0; i < rest.length / 2; i++) {
+        const a = rest[i], b = rest[rest.length - 1 - i];
+        const k = known.qf.find((g) => (g.a === a && g.b === b) || (g.a === b && g.b === a));
+        qfWinners.push(k ? k.winner : play(a, b));
+      }
+      // Semis: re-seed so the top seed plays the lowest remaining
+      const semis = [...byes, ...qfWinners];
+      semis.sort((x, y) => q.indexOf(x) - q.indexOf(y));
+      semis.forEach((id) => out[id].semi++);
+      const fin = [];
+      for (let i = 0; i < semis.length / 2; i++) {
+        const a = semis[i], b = semis[semis.length - 1 - i];
+        const k = known.sf.find((g) => (g.a === a && g.b === b) || (g.a === b && g.b === a));
+        fin.push(k ? k.winner : play(a, b));
+      }
+      fin.forEach((id) => out[id].final++);
+      let champ;
+      if (fin.length === 2) {
+        const k = known.f.find((g) => (g.a === fin[0] && g.b === fin[1]) || (g.a === fin[1] && g.b === fin[0]));
+        champ = k ? k.winner : play(fin[0], fin[1]);
+      } else champ = fin[0];
+      out[champ].win++;
+    }
+    for (const id of ids) for (const k in out[id]) out[id][k] /= nSims;
+    return out;
+  }
+
+  // Small seeded RNG so outrights don't jump around on every page load
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const api = { endDist, simulateFinal, priceGame, teamRating, american, fmtAmerican, summarise,
+                simulateTournament, mulberry32 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.CurlingEngine = api;
 })(typeof window !== "undefined" ? window : globalThis);

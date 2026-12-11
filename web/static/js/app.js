@@ -1,22 +1,32 @@
 // Curling Model site: one page, hash routes.
-//   #/                    upcoming games with pregame prices
-//   #/price?a=ID&b=ID&g=GAME   pricing screen: pregame or live via an end-by-end linescore
-//   #/ratings             team + player Elo
-//   #/about               how it works
+//   #/                         tournaments: pick an event
+//   #/event?id=EVENT           outrights + every game in the event
+//   #/price?e=EVENT&g=GAME     price one game: pregame or live via an end-by-end linescore
+//   #/price?f=team|mixed&a=ID&b=ID   price any matchup
+//   #/ratings?pool=men|women|mixed   ratings
+//   #/about                    how it works
 "use strict";
 
 const E = window.CurlingEngine;
 const app = document.getElementById("app");
 let DATA = null;
-let TEAM = {};        // team_id -> team
+let TEAM = {};          // id -> team (4-player teams and mixed doubles pairs)
 const SPREADS = [-3.5, -2.5, -1.5, 1.5, 2.5, 3.5];
-const TOTALS = [6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5];
+const N_SIMS = 10000;
+const POOLS = [["men", "Men"], ["women", "Women"], ["mixed", "Mixed doubles"]];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (p) => (100 * p).toFixed(1) + "%";
 const odds = (p) => E.fmtAmerican(p);
+// Outright probabilities come from 10k sims: below ~0.1% they're noise, so show a floor
+const MIN_OUT = 0.001;
+const pctOut = (p) => (p < MIN_OUT ? "<0.1%" : pct(p));
+const oddsOut = (p) => (p < MIN_OUT ? "+50000" : odds(p));
 const fmtDate = (s) => new Date(s + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+const fmtRange = (a, b) => a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`;
 const signed = (x, d = 1) => (x > 0 ? "+" : "") + x.toFixed(d);
+const modelFor = (key) => DATA.models[key === "mixed" ? "mixed" : "team"];
+const poolOf = (ev) => ev.format_key === "mixed" ? "mixed" : /^women/i.test(ev.division) ? "women" : "men";
 
 fetch("data/model.json?v=" + Date.now())
   .then((r) => r.json())
@@ -32,54 +42,172 @@ fetch("data/model.json?v=" + Date.now())
 function route() {
   const [path, qs] = location.hash.replace(/^#/, "").split("?");
   const q = new URLSearchParams(qs || "");
-  const tab = { "/price": "price", "/ratings": "ratings", "/about": "about" }[path] || "games";
+  const views = { "/event": ["events", viewEvent], "/price": ["price", viewPrice],
+                  "/ratings": ["ratings", viewRatings], "/about": ["about", viewAbout] };
+  const [tab, view] = views[path] || ["events", viewEvents];
   document.querySelectorAll(".nav-tab").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
   window.scrollTo(0, 0);
-  ({ games: viewGames, price: viewPrice, ratings: viewRatings, about: viewAbout })[tab](q);
+  view(q);
 }
 
-// Rating for a side: game line-up if we have it, else the team's latest line-up
-function sideRating(side) {
-  if (side.lineup && side.lineup.length) return E.teamRating(side.lineup, DATA.players, DATA.model.init_rating);
-  const t = TEAM[side.team_id];
-  return t ? t.rating : DATA.model.init_rating;
+// Rating for a side: game line-up if we have it, else the event/team rating
+function sideRating(side, M, ev) {
+  if (side.lineup && side.lineup.length) return E.teamRating(side.lineup, DATA.players, M.init_rating);
+  const et = ev && ev.teams.find((t) => t.id === String(side.id));
+  if (et) return et.rating;
+  const t = TEAM[side.id];
+  return t ? t.rating : M.init_rating;
 }
 
-// ---------------------------------------------------------------- Games
-function viewGames() {
-  const up = DATA.upcoming;
-  if (!up.length) {
-    app.innerHTML = `<h1>Upcoming games</h1>
-      <p class="hint">No upcoming Grand Slam games with confirmed line-ups right now. Use
-      <a href="#/price">Price a game</a> to price any matchup.</p>`;
-    return;
+const eventById = (id) => DATA.events.find((e) => e.id === id);
+
+// ---------------------------------------------------------------- Tournaments list
+function viewEvents() {
+  const order = { live: 0, upcoming: 1, final: 2 };
+  const evs = [...DATA.events].sort((a, b) => order[a.status] - order[b.status] ||
+    (a.status === "final" ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)) ||
+    a.division.localeCompare(b.division));
+  const card = (e) => {
+    const n = e.games.filter((g) => !g.done).length;
+    const fav = favourite(e);
+    return `<a class="event-card ${e.status}" href="#/event?id=${encodeURIComponent(e.id)}">
+      <div class="event-top"><span class="status-tag ${e.status}">${{ live: "Live", upcoming: "Upcoming", final: "Final" }[e.status]}</span>
+        <span class="pool-tag">${esc(e.division)}</span></div>
+      <div class="event-name">${esc(e.name)}</div>
+      <div class="muted">${fmtRange(e.start, e.end)} · ${e.teams.length} teams · ${e.status === "final" ? e.games.length + " games" : n + " games to play"}</div>
+      ${fav ? `<div class="event-fav">${e.status === "final" ? "Winner" : "Favourite"}: <b>${esc(fav.name)}</b>${fav.p != null ? ` <span class="muted">${pctOut(fav.p)} · ${oddsOut(fav.p)}</span>` : ""}</div>` : ""}
+    </a>`;
+  };
+  const sec = (title, list) => list.length ? `<h2>${title}</h2><div class="event-grid">${list.map(card).join("")}</div>` : "";
+  app.innerHTML = `<h1>Tournaments</h1>
+    <p class="hint">Pick a tournament for outright odds to win it and fair prices on every game. Grand Slam of Curling events
+    (men's and women's) and World Curling mixed doubles.</p>
+    ${sec("Live", evs.filter((e) => e.status === "live"))}
+    ${sec("Upcoming", evs.filter((e) => e.status === "upcoming"))}
+    ${sec("Recent", evs.filter((e) => e.status === "final"))}`;
+}
+
+// Favourite for the event card: champion if finished, else quick outright sim
+const OUTRIGHT_CACHE = {};
+function outrights(ev) {
+  if (!OUTRIGHT_CACHE[ev.id]) {
+    const M = modelFor(ev.format_key);
+    const games = ev.games.filter((g) => !g.tbd).map((g) => ({ a: g.a.id, b: g.b.id, stage: g.code, winner: g.winner ?? null }));
+    OUTRIGHT_CACHE[ev.id] = E.simulateTournament(M, { teams: ev.teams, games, format: ev.format, seeds: ev.seeds },
+                                                 N_SIMS, E.mulberry32(12345));
   }
+  return OUTRIGHT_CACHE[ev.id];
+}
+function champion(ev) {
+  const f = ev.games.find((g) => g.code === "f" && g.done && g.winner);
+  return f ? ev.teams.find((t) => t.id === f.winner) : null;
+}
+function favourite(ev) {
+  if (ev.status === "final") { const c = champion(ev); return c ? { name: c.name, p: null } : null; }
+  const o = outrights(ev);
+  const best = ev.teams.reduce((b, t) => (!b || o[t.id].win > o[b.id].win ? t : b), null);
+  return best ? { name: best.name, p: o[best.id].win } : null;
+}
+
+// ---------------------------------------------------------------- Event page
+function viewEvent(q) {
+  const ev = eventById(q.get("id"));
+  if (!ev) { app.innerHTML = `<p>Tournament not found. <a href="#/">All tournaments</a></p>`; return; }
+  const M = modelFor(ev.format_key);
+  const champ = ev.status === "final" ? champion(ev) : null;
+
+  // ---- Outrights
+  let outHtml;
+  if (champ) {
+    outHtml = `<div class="state-banner">Champion: ${esc(champ.name)}</div>`;
+  } else {
+    const o = outrights(ev);
+    const rec = standings(ev);
+    const rows = [...ev.teams].sort((a, b) => o[b.id].win - o[a.id].win || b.rating - a.rating).map((t, i) => {
+      const r = o[t.id], s = rec[t.id];
+      return `<tr>
+        <td class="num muted">${i + 1}</td>
+        <td><a href="#/price?f=${ev.format_key}&a=${encodeURIComponent(t.id)}&e=${encodeURIComponent(ev.id)}">${esc(t.name)}</a>
+          ${ev.teams.some((x) => x.group !== "all") ? `<span class="muted"> · Pool ${esc(t.group)}</span>` : ""}</td>
+        <td class="num">${t.rating.toFixed(0)}</td>
+        <td class="num">${s.w}–${s.l}</td>
+        <td class="num win-col" data-v="${r.win}"><b>${pctOut(r.win)}</b></td>
+        <td class="num odds" data-v="${r.win}">${oddsOut(r.win)}</td>
+        <td class="num" data-v="${r.final}">${pctOut(r.final)}</td>
+        <td class="num" data-v="${r.semi}">${pctOut(r.semi)}</td>
+        <td class="num" data-v="${r.playoffs}">${pctOut(r.playoffs)}</td>
+      </tr>`;
+    }).join("");
+    const f = ev.format;
+    outHtml = `<div class="to-card outright-card">
+      <div class="to-card-head"><span class="to-label">Outrights: to win the ${esc(ev.division)} event</span>
+        <span class="to-sub">${N_SIMS.toLocaleString()} simulations · top ${f.qualify} make the playoffs${f.byes ? `, top ${f.byes} bye to the semis` : ""}</span></div>
+      <div class="table-wrap"><table class="stat-table sortable" id="ot">
+        <thead><tr><th>#</th><th data-sort="str">Team</th><th data-sort="num">Rating</th><th data-sort="num">W–L</th>
+          <th data-sort="num">Win</th><th data-sort="num">American</th><th data-sort="num">Final</th><th data-sort="num">Semis</th><th data-sort="num">Playoffs</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <p class="hint notes">Round-robin games still to play are simulated with the model; finished results are locked in.
+      Ties in the standings are broken at random (a stand-in for draw-shot challenge and head-to-head).</p></div>`;
+  }
+
+  // ---- Games by day
   const byDay = {};
-  up.forEach((g) => (byDay[g.date] = byDay[g.date] || []).push(g));
-  let html = `<h1>Upcoming games</h1>
-    <p class="hint">Pregame fair prices with hammer not yet decided (50/50). Click a game for spreads, totals,
-    hammer-known prices and live pricing by end.</p>`;
-  for (const [day, games] of Object.entries(byDay)) {
-    html += `<div class="day-label">${fmtDate(day)} <span class="muted">${esc(games[0].event)}</span></div><div class="game-strip">`;
-    for (const g of games) {
-      const ra = sideRating(g.a), rb = sideRating(g.b);
-      const hammer = g.hammer_a === true ? "a" : g.hammer_a === false ? "b" : null;
-      const pr = E.priceGame(DATA, { a: ra, b: rb }, { end: 1, a: 0, b: 0, hammer });
-      const fav = pr.pA >= 0.5 ? "a" : "b";
-      const status = g.status === "In Progress" ? `<span class="live-dot"></span>In progress` :
-        `${esc(g.draw)}${g.time ? " · " + esc(g.time) : ""}${g.sheet ? " · Sheet " + esc(g.sheet) : ""}`;
-      html += `<a class="game-card" href="#/price?g=${g.id}">
-        <div class="game-status">${status} <span class="pool-tag">${g.pool === "women" ? "W" : "M"}</span></div>
-        ${gameRow(g.a.name, ra, pr.pA, fav === "a")}
-        ${gameRow(g.b.name, rb, 1 - pr.pA, fav === "b")}
-        <div class="game-foot"><span>Spread ${esc(fav === "a" ? g.a.name : g.b.name)} −1.5:
-          <b>${odds(fav === "a" ? pr.spread(-1.5) : 1 - pr.spread(1.5))}</b></span>
-          <span>Exp. total <b>${pr.expTotal.toFixed(1)}</b></span></div>
-      </a>`;
-    }
-    html += `</div>`;
+  ev.games.forEach((g) => (byDay[g.date] = byDay[g.date] || []).push(g));
+  let gamesHtml = "";
+  for (const [day, games] of Object.entries(byDay).sort()) {
+    gamesHtml += `<div class="day-label">${fmtDate(day)}</div><div class="game-strip">${games.map((g) => gameCard(ev, g, M)).join("")}</div>`;
   }
-  app.innerHTML = html;
+
+  app.innerHTML = `
+    <div class="crumbs"><a href="#/">Tournaments</a> › ${esc(ev.name)}</div>
+    <div class="page-header"><div><h1>${esc(ev.name)}</h1>
+      <div class="sub">${esc(ev.division)} · ${fmtRange(ev.start, ev.end)} · ${ev.teams.length} teams</div></div>
+      <span class="status-tag ${ev.status}">${{ live: "Live", upcoming: "Upcoming", final: "Final" }[ev.status]}</span></div>
+    ${outHtml}
+    <h2>Games</h2>
+    <p class="hint">Pregame fair prices (hammer not yet decided = 50/50). Click a game for spreads, totals and live pricing by end.</p>
+    ${gamesHtml}`;
+  const ot = app.querySelector("#ot"); if (ot) sortable(ot);
+}
+
+function standings(ev) {
+  const s = Object.fromEntries(ev.teams.map((t) => [t.id, { w: 0, l: 0 }]));
+  ev.games.filter((g) => g.code === "rr" && g.done && g.winner).forEach((g) => {
+    const loser = g.winner === g.a.id ? g.b.id : g.a.id;
+    if (s[g.winner]) s[g.winner].w++; if (s[loser]) s[loser].l++;
+  });
+  return s;
+}
+
+const STAGE_LABEL = { qf: "Quarterfinal", sf: "Semifinal", f: "Final", tb: "Tiebreaker", bronze: "Bronze", po: "Playoff" };
+
+function gameCard(ev, g, M) {
+  const label = g.code === "rr" ? (g.draw || g.stage.replace(/^Round Robin /, "")) : (STAGE_LABEL[g.code] || g.stage);
+  const meta = `${esc(label)}${g.time ? " · " + esc(g.time) : ""}${g.sheet ? " · Sheet " + esc(g.sheet) : ""}`;
+  if (g.tbd) {
+    return `<div class="game-card tbd"><div class="game-status">${meta}</div>
+      <div class="game-team"><span class="full muted">${esc(g.a.name)}</span></div>
+      <div class="game-team"><span class="full muted">${esc(g.b.name)}</span></div></div>`;
+  }
+  const ra = sideRating(g.a, M, ev), rb = sideRating(g.b, M, ev);
+  const href = `#/price?e=${encodeURIComponent(ev.id)}&g=${encodeURIComponent(g.id)}`;
+  if (g.done) {
+    const [sa, sb] = g.score || [0, 0];
+    return `<a class="game-card done" href="${href}"><div class="game-status">${meta} · <b>Final</b></div>
+      ${resultRow(g.a.name, ra, sa, sa > sb)}${resultRow(g.b.name, rb, sb, sb > sa)}</a>`;
+  }
+  const hammer = g.hammer_a === true ? "a" : g.hammer_a === false ? "b" : null;
+  const pr = E.priceGame(M, { a: ra, b: rb }, { end: 1, a: 0, b: 0, hammer });
+  const fav = pr.pA >= 0.5 ? "a" : "b";
+  const status = /progress/i.test(g.status) ? `<span class="live-dot"></span>In progress · ${meta}` : meta;
+  return `<a class="game-card" href="${href}">
+    <div class="game-status">${status}</div>
+    ${gameRow(g.a.name, ra, pr.pA, fav === "a")}
+    ${gameRow(g.b.name, rb, 1 - pr.pA, fav === "b")}
+    <div class="game-foot"><span>${esc(fav === "a" ? g.a.name : g.b.name)} −1.5:
+      <b>${odds(fav === "a" ? pr.spread(-1.5) : 1 - pr.spread(1.5))}</b></span>
+      <span>Exp. total <b>${pr.expTotal.toFixed(1)}</b></span></div>
+  </a>`;
 }
 
 function gameRow(name, rating, p, fav) {
@@ -88,38 +216,43 @@ function gameRow(name, rating, p, fav) {
     <div class="ml"><span class="ml-p">${pct(p)}</span><span class="ml-o">${odds(p)}</span></div>
   </div>`;
 }
+function resultRow(name, rating, score, won) {
+  return `<div class="game-team ${won ? "won" : ""}">
+    <div class="game-team-name"><span class="full">${esc(name)}</span><span class="muted">${rating.toFixed(0)}</span></div>
+    <div class="score">${score}</div></div>`;
+}
 
 // ---------------------------------------------------------------- Price
 // State lives in the URL so a priced game can be shared/bookmarked.
 function viewPrice(q) {
-  let A, B, gameMeta = null;
-  if (q.get("g")) {
-    const g = DATA.upcoming.find((x) => String(x.id) === q.get("g"));
-    if (g) { A = g.a; B = g.b; gameMeta = g; }
+  const ev = q.get("e") ? eventById(q.get("e")) : null;
+  let fmt = q.get("f") || (ev ? ev.format_key : null);
+  let A = null, B = null, game = null;
+  if (ev && q.get("g")) {
+    game = ev.games.find((g) => g.id === q.get("g"));
+    if (game && !game.tbd) { A = game.a; B = game.b; fmt = ev.format_key; }
   }
+  const pool = q.get("pool") || (ev ? poolOf(ev) : fmt === "mixed" ? "mixed" : (A && TEAM[A.id]?.pool) || "men");
+  fmt = pool === "mixed" ? "mixed" : "team";
+  const M = modelFor(fmt);
   if (!A) {
-    const ta = TEAM[q.get("a")], tb = TEAM[q.get("b")];
-    A = ta ? { team_id: ta.id, name: ta.name, lineup: ta.lineup } : null;
-    B = tb ? { team_id: tb.id, name: tb.name, lineup: tb.lineup } : null;
+    const pick = (id) => { const t = TEAM[id]; return t ? { id: t.id, name: t.name, lineup: t.lineup || [] } : null; };
+    A = pick(q.get("a")); B = pick(q.get("b"));
   }
-  const pool = (A && TEAM[A.team_id]?.pool) || q.get("pool") || "men";
-  const teams = DATA.teams.filter((t) => t.pool === pool && recent(t)).sort((x, y) => x.name.localeCompare(y.name));
+  const teams = DATA.teams.filter((t) => t.pool === pool && active(t)).sort((x, y) => x.name.localeCompare(y.name));
   const opt = (sel) => `<option value="">Choose team…</option>` +
-    teams.map((t) => `<option value="${t.id}" ${sel && sel.team_id === t.id ? "selected" : ""}>${esc(t.name)} (${t.rating.toFixed(0)})</option>`).join("");
+    teams.map((t) => `<option value="${esc(t.id)}" ${sel && String(sel.id) === t.id ? "selected" : ""}>${esc(t.name)} (${t.rating.toFixed(0)})</option>`).join("");
 
-  // linescore: ends[i] = [ptsA, ptsB] or null (not played yet)
   const ls = (q.get("ls") || "").split(",").filter(Boolean).map((s) => s.split("-").map(Number));
-  const h1 = q.get("h") || (gameMeta && gameMeta.hammer_a != null ? (gameMeta.hammer_a ? "a" : "b") : "");
+  const h1 = q.get("h") || (game && game.hammer_a != null ? (game.hammer_a ? "a" : "b") : "");
 
   app.innerHTML = `
+    ${ev ? `<div class="crumbs"><a href="#/">Tournaments</a> › <a href="#/event?id=${encodeURIComponent(ev.id)}">${esc(ev.name)} · ${esc(ev.division)}</a></div>` : ""}
     <h1>Price a game</h1>
-    <p class="hint">Pick two teams (or open a game from <a href="#/">Games</a>). Set who has hammer in the 1st end if
-    known, then fill in the linescore end by end as the game is played: prices update to the state after the last completed end.</p>
+    <p class="hint">Pick two teams (or open a game from a tournament). Set who has hammer in the 1st end if known, then fill in the
+    linescore end by end as the game is played: prices update to the state after the last completed end.</p>
     <div class="price-form">
-      <div class="pill-group" id="pool">
-        <button class="pill ${pool === "men" ? "active" : ""}" data-pool="men">Men</button>
-        <button class="pill ${pool === "women" ? "active" : ""}" data-pool="women">Women</button>
-      </div>
+      <div class="pill-group" id="pool">${POOLS.map(([k, l]) => `<button class="pill ${pool === k ? "active" : ""}" data-pool="${k}">${l}</button>`).join("")}</div>
       <select id="ta" class="filter-input">${opt(A)}</select>
       <span class="vs">vs</span>
       <select id="tb" class="filter-input">${opt(B)}</select>
@@ -129,44 +262,46 @@ function viewPrice(q) {
   app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/price?pool=${b.dataset.pool}`; }));
   const sel = () => {
     const a = app.querySelector("#ta").value, b = app.querySelector("#tb").value;
-    if (a && b) location.hash = `#/price?a=${a}&b=${b}`;
+    if (a && b) location.hash = `#/price?pool=${pool}&a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`;
   };
   app.querySelector("#ta").addEventListener("change", sel);
   app.querySelector("#tb").addEventListener("change", sel);
 
-  if (A && B) renderPricing(A, B, ls, h1, gameMeta);
+  if (A && B) renderPricing({ A, B, ls, h1, ev, game, pool, M });
 }
 
 // Active = played in the current season (seasons start Sept 1), or within the last 120 days
-function recent(t) {
-  const now = new Date(DATA.data_through + "T12:00:00");
+function active(t) {
+  const now = new Date(DATA.updated.slice(0, 10) + "T12:00:00");
   const seasonStart = new Date(now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1, 8, 1);
   const last = new Date(t.last_game + "T12:00:00");
-  return last >= seasonStart || (now - last) / 864e5 < 120;
+  return last >= seasonStart || (now - last) / 864e5 < (t.pool === "mixed" ? 400 : 120);
 }
 
-function renderPricing(A, B, ls, h1, gameMeta) {
+function renderPricing(ctx) {
+  const { A, B, ls, h1, ev, game, pool, M } = ctx;
   const box = app.querySelector("#pricing");
-  const ra = sideRating(A), rb = sideRating(B);
-  const N = DATA.model.ends_total;
+  const ra = sideRating(A, M, ev), rb = sideRating(B, M, ev);
+  const N = M.ends_total;
+  const blankKeeps = M.blank_keeps !== false;
 
   // Walk the linescore to the current state
   let sa = 0, sb = 0, h = h1 || null, played = 0;
   for (const e of ls) {
     if (!e || e.length !== 2 || e.some(Number.isNaN)) break;
     sa += e[0]; sb += e[1]; played++;
-    if (h) { if (e[0] > 0) h = "b"; else if (e[1] > 0) h = "a"; }
+    if (h) { if (e[0] > 0) h = "b"; else if (e[1] > 0) h = "a"; else if (!blankKeeps) h = h === "a" ? "b" : "a"; }
   }
   const nextEnd = played + 1;
   const tiedAfterReg = played >= N && sa === sb;
-  const over = played >= N ? !tiedAfterReg : false;
+  const over = played >= N && !tiedAfterReg;
 
   const lsCells = (side) => {
     let row = "";
     for (let i = 0; i < N + 1; i++) {
       const v = ls[i] ? ls[i][side] : "";
-      const disabled = i > played || (i === N && !(played >= N && tiedAfterReg) && !ls[N]);
-      row += `<td><input class="ls-in" inputmode="numeric" data-end="${i}" data-side="${side}" value="${v ?? ""}" ${disabled && i !== played ? "disabled" : ""}></td>`;
+      const enabled = i === played && (i < N || tiedAfterReg);
+      row += `<td><input class="ls-in" inputmode="numeric" data-end="${i}" data-side="${side}" value="${v ?? ""}" ${enabled || i < played ? "" : "disabled"}></td>`;
     }
     return row;
   };
@@ -174,7 +309,7 @@ function renderPricing(A, B, ls, h1, gameMeta) {
   const hdr = Array.from({ length: N }, (_, i) => `<th>${i + 1}</th>`).join("") + `<th>EE</th>`;
   let html = `
     <div class="matchup">
-      ${lineupCard(A, ra)}
+      ${lineupCard(A, ra, pool)}
       <div class="matchup-mid">
         <div class="hammer-pick"><div class="picker-label">1st-end hammer</div>
           <div class="pill-group" id="hammer">
@@ -182,8 +317,9 @@ function renderPricing(A, B, ls, h1, gameMeta) {
             <button class="pill ${!h1 ? "active" : ""}" data-h="">Unknown</button>
             <button class="pill ${h1 === "b" ? "active" : ""}" data-h="b">${esc(B.name)}</button>
           </div></div>
+        ${!blankKeeps ? `<div class="muted md-note">Mixed doubles: a blank end passes hammer to the other team.</div>` : ""}
       </div>
-      ${lineupCard(B, rb)}
+      ${lineupCard(B, rb, pool)}
     </div>
     <div class="table-wrap ls-wrap"><table class="stat-table linescore">
       <thead><tr><th>Team</th>${hdr}<th>Total</th></tr></thead>
@@ -192,8 +328,11 @@ function renderPricing(A, B, ls, h1, gameMeta) {
         <tr><td>${hammerDot(h1 === "b")}${esc(B.name)}</td>${lsCells(1)}<td class="tot">${sb}</td></tr>
       </tbody></table></div>
     <div class="ls-actions"><button class="pill" id="undo">Undo last end</button><button class="pill" id="clear">Clear</button>
-      <span class="muted">Enter both teams' points for the next end (0 and 0 = blank). Press Enter or Tab to move on.</span></div>`;
+      <span class="muted">Enter both teams' points for the next end (0 and 0 = blank). Press Enter to move on.</span></div>`;
 
+  if (game && game.done && !ls.length) {
+    html += `<div class="state-banner">Final: ${esc(A.name)} ${game.score[0]} – ${game.score[1]} ${esc(B.name)} · prices below are pregame</div>`;
+  }
   if (over) {
     html += `<div class="state-banner">Final: ${esc(A.name)} ${sa} – ${sb} ${esc(B.name)}</div>`;
     box.innerHTML = html;
@@ -202,8 +341,8 @@ function renderPricing(A, B, ls, h1, gameMeta) {
     const stateDesc = played === 0 ? "Pregame" :
       `After ${played} end${played > 1 ? "s" : ""} · ${esc(A.name)} ${sa}–${sb} ${esc(B.name)} · ` +
       (h ? `${esc(h === "a" ? A.name : B.name)} has hammer` : "hammer unknown");
-    const pr = E.priceGame(DATA, { a: ra, b: rb }, state);
-    const pre = played > 0 ? E.priceGame(DATA, { a: ra, b: rb }, { end: 1, a: 0, b: 0, hammer: h1 || null }) : null;
+    const pr = E.priceGame(M, { a: ra, b: rb }, state);
+    const pre = played > 0 ? E.priceGame(M, { a: ra, b: rb }, { end: 1, a: 0, b: 0, hammer: h1 || null }) : null;
     html += `<div class="state-banner">${stateDesc}${played === 0 && !h ? " · hammer TBD (50/50 blend)" : ""}</div>`;
     html += priceTables(A, B, pr, pre);
     box.innerHTML = html;
@@ -212,11 +351,12 @@ function renderPricing(A, B, ls, h1, gameMeta) {
   // --- events
   const setHash = (newLs, newH) => {
     const p = new URLSearchParams();
-    if (gameMeta) p.set("g", gameMeta.id); else { p.set("a", A.team_id); p.set("b", B.team_id); }
+    if (ev && game) { p.set("e", ev.id); p.set("g", game.id); }
+    else { p.set("pool", pool); p.set("a", A.id); p.set("b", B.id); if (ev) p.set("e", ev.id); }
     if (newH) p.set("h", newH);
     if (newLs.length) p.set("ls", newLs.map((e) => e.join("-")).join(","));
     history.replaceState(null, "", "#/price?" + p.toString());
-    renderPricing(A, B, newLs, newH, gameMeta);
+    renderPricing({ ...ctx, ls: newLs, h1: newH });
     const next = box.querySelector(`.ls-in[data-end="${newLs.length}"][data-side="0"]`);
     if (next && !next.disabled) next.focus();
   };
@@ -237,8 +377,8 @@ function renderPricing(A, B, ls, h1, gameMeta) {
     setHash([...ls.slice(0, played), [x, y]], h1);
   };
   box.querySelectorAll(`.ls-in[data-end="${played}"]`).forEach((inp) => {
-    inp.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") { ev.preventDefault(); if (inp.dataset.side === "0") box.querySelector(`.ls-in[data-end="${played}"][data-side="1"]`).focus(); else commit(); }
+    inp.addEventListener("keydown", (ev2) => {
+      if (ev2.key === "Enter") { ev2.preventDefault(); if (inp.dataset.side === "0") box.querySelector(`.ls-in[data-end="${played}"][data-side="1"]`).focus(); else commit(); }
     });
     inp.addEventListener("change", commit);
   });
@@ -246,15 +386,15 @@ function renderPricing(A, B, ls, h1, gameMeta) {
 
 const hammerDot = (on) => `<span class="hdot ${on ? "on" : ""}" title="${on ? "Hammer in the 1st end" : ""}"></span>`;
 
-function lineupCard(side, rating) {
+function lineupCard(side, rating, pool) {
   const pos = { SKIP: 0, FOURTH: 1, THIRD: 2, SECOND: 3, LEAD: 4 };
-  const ps = (side.lineup || []).map((id) => ({ id, ...(DATA.players[String(id)] || { name: "Unknown", rating: DATA.model.init_rating, position: "" }) }))
+  const ps = (side.lineup || []).map((id) => ({ id, ...(DATA.players[String(id)] || { name: "Unknown", rating: 1500, position: "" }) }))
     .sort((x, y) => (pos[x.position] ?? 9) - (pos[y.position] ?? 9));
-  return `<div class="to-card lineup-card">
-    <div class="to-card-head"><span class="to-label">${esc(side.name)}</span><span class="rating-big">${rating.toFixed(0)}</span></div>
-    <table class="mini"><tbody>${ps.map((p) =>
+  const body = ps.length ? `<table class="mini"><tbody>${ps.map((p) =>
       `<tr><td class="name">${esc(p.name)}</td><td class="muted">${esc((p.position || "").toLowerCase())}</td><td class="num">${p.rating.toFixed(0)}</td></tr>`).join("")}
-    </tbody></table></div>`;
+    </tbody></table>` : `<p class="muted">${pool === "mixed" ? "Mixed doubles pair, rated as a team by country." : "Line-up not available."}</p>`;
+  return `<div class="to-card lineup-card">
+    <div class="to-card-head"><span class="to-label">${esc(side.name)}</span><span class="rating-big">${rating.toFixed(0)}</span></div>${body}</div>`;
 }
 
 function priceTables(A, B, pr, pre) {
@@ -266,7 +406,7 @@ function priceTables(A, B, pr, pre) {
     <div class="exp">Expected margin <b>${esc(A.name)} ${signed(pr.expMargin, 2)}</b> · Expected total <b>${pr.expTotal.toFixed(2)}</b></div></div>`;
 
   const spRows = SPREADS.map((s) => {
-    const pa = pr.spread(s), pb = 1 - pr.spread(s);   // B's line is the mirror: B +s covers when A doesn't cover -... -> B at -s
+    const pa = pr.spread(s), pb = 1 - pa;
     return `<tr><td class="num">${signed(s)}</td><td class="num">${pct(pa)}</td><td class="num odds">${odds(pa)}</td>
       <td class="num sep">${signed(-s)}</td><td class="num">${pct(pb)}</td><td class="num odds">${odds(pb)}</td></tr>`;
   }).join("");
@@ -275,8 +415,9 @@ function priceTables(A, B, pr, pre) {
     <tr><th class="num">Line</th><th class="num">Prob</th><th class="num">American</th><th class="num sep">Line</th><th class="num">Prob</th><th class="num">American</th></tr></thead>
     <tbody>${spRows}</tbody></table></div>`;
 
-  const lo = Math.floor(pr.expTotal) - 3.5, totals = Array.from({ length: 8 }, (_, i) => lo + i).filter((t) => t > 0);
-  const toRows = (totals.length ? totals : TOTALS).map((t) => {
+  const lo = Math.floor(pr.expTotal) - 3.5;
+  const totals = Array.from({ length: 8 }, (_, i) => lo + i).filter((t) => t > 0);
+  const toRows = totals.map((t) => {
     const o = pr.over(t);
     return `<tr><td class="num">${t.toFixed(1)}</td><td class="num">${pct(o)}</td><td class="num odds">${odds(o)}</td>
       <td class="num sep">${pct(1 - o)}</td><td class="num odds">${odds(1 - o)}</td></tr>`;
@@ -288,7 +429,6 @@ function priceTables(A, B, pr, pre) {
   return `<div class="card-grid price-grid">${ml}${sp}${to}</div>${marginChart(A, B, pr)}`;
 }
 
-// Final margin distribution as a simple bar chart (A's margin)
 function marginChart(A, B, pr) {
   const ms = Object.keys(pr.marginP).map(Number).filter((m) => pr.marginP[m] > 0.002).sort((x, y) => x - y);
   if (!ms.length) return "";
@@ -303,24 +443,27 @@ function marginChart(A, B, pr) {
 // ---------------------------------------------------------------- Ratings
 function viewRatings(q) {
   const pool = q.get("pool") || "men";
-  const teams = DATA.teams.filter((t) => t.pool === pool && recent(t)).sort((x, y) => y.rating - x.rating);
+  const teams = DATA.teams.filter((t) => t.pool === pool && active(t)).sort((x, y) => y.rating - x.rating);
+  const isMixed = pool === "mixed";
   const rows = teams.map((t, i) => `<tr>
     <td class="num">${i + 1}</td>
-    <td><a href="#/price?a=${t.id}">${esc(t.name)}</a></td>
+    <td><a href="#/price?pool=${pool}&a=${encodeURIComponent(t.id)}">${esc(t.name)}</a></td>
     <td class="num" data-v="${t.rating}"><b>${t.rating.toFixed(0)}</b></td>
     <td class="num" data-v="${t.w / Math.max(1, t.w + t.l)}">${t.w}–${t.l}</td>
-    <td class="lineup-cell">${t.lineup.map((id) => esc((DATA.players[id] || {}).name || "")).join(", ")}</td>
+    ${isMixed ? "" : `<td class="lineup-cell">${(t.lineup || []).map((id) => esc((DATA.players[id] || {}).name || "")).join(", ")}</td>`}
     <td class="num muted">${esc(t.last_game)}</td></tr>`).join("");
   app.innerHTML = `
     <h1>Ratings</h1>
-    <p class="hint">Player-level Elo. A team's rating is the average of its latest four players, so line-up changes carry over.
-    1500 = new player. Record is the last 365 days. Teams that have played this season.</p>
+    <p class="hint">${isMixed
+      ? "Mixed doubles Elo by country pair, from World Curling mixed doubles events. The feed has no athlete names, so a country's pair is rated as one team."
+      : "Player-level Elo. A team's rating is the average of its latest four players, so line-up changes carry over. 1500 = new player."}
+      Record is the last 365 days.</p>
     <div class="filters"><div class="pill-group" id="pool">
-      <button class="pill ${pool === "men" ? "active" : ""}" data-pool="men">Men</button>
-      <button class="pill ${pool === "women" ? "active" : ""}" data-pool="women">Women</button></div>
+      ${POOLS.map(([k, l]) => `<button class="pill ${pool === k ? "active" : ""}" data-pool="${k}">${l}</button>`).join("")}</div>
       <input class="filter-input" id="filt" placeholder="Filter teams or players…"></div>
     <div class="table-wrap"><table class="stat-table sortable" id="rt">
-      <thead><tr><th data-sort="num">#</th><th data-sort="str">Team</th><th data-sort="num">Rating</th><th data-sort="num">Record (1y)</th><th>Line-up</th><th data-sort="str">Last game</th></tr></thead>
+      <thead><tr><th data-sort="num">#</th><th data-sort="str">Team</th><th data-sort="num">Rating</th><th data-sort="num">Record (1y)</th>
+        ${isMixed ? "" : "<th>Line-up</th>"}<th data-sort="str">Last game</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/ratings?pool=${b.dataset.pool}`; }));
   app.querySelector("#filt").addEventListener("input", (e) => {
@@ -344,41 +487,49 @@ function sortable(table) {
 
 // ---------------------------------------------------------------- About
 function viewAbout() {
+  const T = DATA.models.team, X = DATA.models.mixed;
   app.innerHTML = `<div class="prose">
   <h1>How it works</h1>
-  <p class="hint">Fair (no-vig) prices for curling moneylines, spreads and totals, pregame and live by end. Built from game
-  results only: no sportsbook lines go in. Data through <b>${esc(DATA.data_through)}</b> (${DATA.n_games.toLocaleString()} games).</p>
+  <p class="hint">Fair (no-vig) prices for curling moneylines, spreads, totals and tournament outrights, pregame and live by end.
+  Built from game results only: no sportsbook lines go in. 4-player: ${T.n_games.toLocaleString()} Grand Slam games through
+  <b>${esc(T.data_through)}</b>. Mixed doubles: ${X.n_games.toLocaleString()} World Curling games through <b>${esc(X.data_through)}</b>.</p>
 
   <h2>1. Ratings</h2>
-  <p>Every player has an Elo rating. A team's strength is the average of the four players in its line-up, so a substitute or a
-  roster change moves the team rating automatically. After each game every player on a side gets the same update, scaled up for
-  bigger margins of victory. The expected result accounts for who had hammer in the first end, so winning the coin toss isn't
-  credited as skill. All games count the same: no extra weight for Slams, playoffs or finals.</p>
+  <p>4-player: every player has an Elo rating, and a team's strength is the average of the four players in its line-up, so a
+  substitute or a roster change moves the team rating automatically. Mixed doubles: the feed has no athlete names, so each
+  country's pair is rated as one team. Updates scale with the margin of victory, and the expected result accounts for who had
+  hammer in the first end, so winning the coin toss isn't credited as skill. All games count the same.</p>
 
   <h2>2. Scoring an end</h2>
-  <p>For any rating gap, a fitted model gives the chance of every end result from the hammer team's side: steal 3+, steal 2,
-  steal 1, blank, score 1, 2, 3 or 4+. Ratings are fixed for the whole game.</p>
+  <p>For any rating gap, a fitted model gives the chance of every end result from the hammer team's side (steal 3+ … score 4+;
+  5+ in mixed doubles). 4-player and mixed doubles have separate models: doubles has far fewer blanks and bigger ends.</p>
 
   <h2>3. Playing it out exactly</h2>
-  <p>The game state is the end, both scores and who has hammer. Starting from the current state, the model pushes the
-  probability of every state forward one end at a time: a team that scores gives up hammer, a blank keeps it, and tied games go to
-  extra ends. No random simulation: the final-score distribution is exact, and computing it takes milliseconds in your browser.</p>
+  <p>The game state is the end, both scores and who has hammer. From the current state the model pushes the probability of
+  every state forward one end at a time: a team that scores gives up hammer; a blank keeps hammer in 4-player but passes it in
+  mixed doubles; tied games go to extra ends. The final-score distribution is exact and takes milliseconds in your browser.</p>
 
   <h2>4. Concessions are priced in</h2>
-  <p>About half of games end in a handshake. Before each end, the trailing team may concede (more likely the bigger the deficit
-  and the fewer the ends left; less likely with hammer), and the game ends at the current score. So spreads and totals settle on
-  the score at the handshake. Check your book's rules match.</p>
+  <p>Many games end in a handshake. Before each end the trailing team may concede (more likely the bigger the deficit and the
+  fewer ends left; less likely with hammer), and the game ends at the current score. Spreads and totals settle on the score at
+  the handshake. Check your book's rules match.</p>
 
-  <h2>5. Prices</h2>
-  <p>Probabilities convert to fair American odds: favourite −100·p/(1−p), underdog +100·(1−p)/p. There's no margin: both sides add
-  to 100%. Pregame prices before the coin toss / draw-to-the-button blend the two hammer cases 50/50.</p>
+  <h2>5. Outrights</h2>
+  <p>Each tournament is simulated ${N_SIMS.toLocaleString()} times. Round-robin games still to play are drawn from the model's
+  win probabilities; finished results are locked in. The top teams go into the playoff bracket read from the event's schedule
+  (e.g. 6 qualify with byes for the top 2 at most Slams; top 3 per pool in mixed doubles worlds), and the bracket is played out.</p>
+
+  <h2>6. Prices</h2>
+  <p>Probabilities convert to fair American odds: favourite −100·p/(1−p), underdog +100·(1−p)/p. There's no margin: both
+  sides add to 100%. Pregame prices before the coin toss / draw-to-the-button blend the two hammer cases 50/50.</p>
 
   <h2>Limits</h2>
   <ul>
-    <li>Data: Grand Slam of Curling only, from October 2024 (8-end games). Olympics / Worlds / national championships aren't
-      in the ratings yet.</li>
-    <li>The end model uses the rating gap only, not the score or the end number. A stronger team scores more and gives up less,
-      so pregame expected totals barely move between matchups (~10.9): totals are driven by the game state, not team styles.</li>
-    <li>Ratings are new and untuned; teams with few games are uncertain.</li>
+    <li>4-player data is Grand Slam of Curling only, from October 2024. Olympics / Worlds / national championships aren't in
+      the ratings yet.</li>
+    <li>Mixed doubles is rated by country from two seasons of World Curling events; the power play isn't modelled separately.</li>
+    <li>The end model uses the rating gap only, not the score or the end number, so pregame expected totals barely move between
+      matchups. Totals respond to the game state once it's live.</li>
+    <li>Outright tie-breaks are random; real events use head-to-head and draw-shot challenge.</li>
   </ul></div>`;
 }

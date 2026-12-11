@@ -35,8 +35,10 @@ default_end_dist <- function(k, diff_hammer, edge = 0) {
 #   end_dist_a / end_dist_b: function(k, diff_hammer) for when A or B has hammer
 #   concede: function(k, lead_of_trailer_negative, ends_left, trailer_has_hammer) -> prob
 #   max_extra: extra ends to simulate before stopping (mass left tied is split 50/50)
+#   blank_keeps: TRUE for 4-player (a blank keeps hammer), FALSE for mixed doubles
+#     (a blank passes hammer to the other team)
 simulate_final <- function(ends_total, start, end_dist_a, end_dist_b,
-                           concede = NULL, max_extra = 3L) {
+                           concede = NULL, max_extra = 3L, blank_keeps = TRUE) {
   S <- MAX_SCORE + 1L
   # P[a+1, b+1, h] with h = 1 when A has hammer, h = 2 when B has hammer
   P <- array(0, c(S, S, 2))
@@ -80,8 +82,8 @@ simulate_final <- function(ends_total, start, end_dist_a, end_dist_b,
           if (h == 1) { na <- a + max(x, 0); nb <- b + max(-x, 0) }
           else        { nb <- b + max(x, 0); na <- a + max(-x, 0) }
           na <- min(na, MAX_SCORE); nb <- min(nb, MAX_SCORE)
-          # Next hammer: scorer gives up hammer; blank keeps it
-          nh <- if (x == 0) h else if (x > 0) 3 - h else h
+          # Next hammer: scorer gives up hammer; blank keeps it (4-player) or passes it (doubles)
+          nh <- if (x == 0) { if (blank_keeps) h else 3 - h } else if (x > 0) 3 - h else h
           Pn[na + 1, nb + 1, nh] <- Pn[na + 1, nb + 1, nh] + m * p
         }
       }

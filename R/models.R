@@ -4,11 +4,12 @@
 
 library(nnet)
 
-END_LEVELS <- c("-3", "-2", "-1", "0", "1", "2", "3", "4")  # -3 = steal 3+, 4 = 4+
+END_LEVELS    <- c("-3", "-2", "-1", "0", "1", "2", "3", "4")        # 4-player: -3 = steal 3+, 4 = 4+
+END_LEVELS_MD <- c("-3", "-2", "-1", "0", "1", "2", "3", "4", "5")   # mixed doubles: bigger ends, 5 = 5+
 
 # Build the end-level training table: one row per played end with known hammer.
 # `history` comes from run_elo() and holds pregame ratings for each game.
-build_end_data <- function(ends, games, history) {
+build_end_data <- function(ends, games, history, levels = END_LEVELS) {
   e <- ends[ends$played & !is.na(ends$hammer_a), ]
   e <- merge(e, history[, c("match_id", "rating_a", "rating_b")], by = "match_id")
   e <- merge(e, games[, c("match_id", "n_reg_ends")], by = "match_id")
@@ -21,8 +22,9 @@ build_end_data <- function(ends, games, history) {
   e$edge   <- ifelse(e$hammer_a, e$rating_a - e$rating_b, e$rating_b - e$rating_a)
 
   x <- ifelse(e$hammer_a, e$pts_a - e$pts_b, e$pts_b - e$pts_a)
-  x <- pmin(pmax(x, -3), 4)
-  e$result <- factor(as.character(x), levels = END_LEVELS)
+  lv <- as.integer(levels)
+  x <- pmin(pmax(x, min(lv)), max(lv))
+  e$result <- factor(as.character(x), levels = levels)
   e$ends_left <- e$n_reg_ends - e$end + 1
   e
 }
@@ -30,41 +32,50 @@ build_end_data <- function(ends, games, history) {
 # v1 end model: multinomial on rating edge only (scaled by 100 for stability).
 fit_end_model <- function(end_data) {
   end_data$edge100 <- end_data$edge / 100
-  multinom(result ~ edge100, data = end_data, trace = FALSE)
+  m <- multinom(result ~ edge100, data = end_data, trace = FALSE)
+  m$levels_all <- levels(end_data$result)
+  m
 }
 
 # Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
 make_end_dist <- function(model, edge) {
   p <- predict(model, newdata = data.frame(edge100 = edge / 100), type = "probs")
-  p <- p[END_LEVELS]; p[is.na(p)] <- 0
+  lv <- model$levels_all %||% END_LEVELS
+  p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
   p <- p / sum(p)
   function(k, diff_h) p
 }
 
 # Concession training table: one row per (game, end k >= 2) where the score
 # is not tied going into end k. Outcome = game was conceded right before end k.
-build_concede_data <- function(ends, games) {
+# blank_keeps: hammer rule for blanks (TRUE 4-player, FALSE mixed doubles).
+# Uses games$conceded_game when present, so a game won without needing the last
+# end (mixed doubles "/") isn't counted as a concession.
+build_concede_data <- function(ends, games, blank_keeps = TRUE) {
   e <- ends[!ends$extra, ]
   e <- e[order(e$match_id, e$end), ]
   out <- lapply(split(e, e$match_id), function(g) {
-    n_reg <- games$n_reg_ends[games$match_id == g$match_id[1]]
+    gi <- games[games$match_id == g$match_id[1], ]
+    n_reg <- gi$n_reg_ends
     played_through <- max(g$end[g$played])
+    conceded_game <- if (!is.null(gi$conceded_game) && !is.na(gi$conceded_game)) gi$conceded_game
+                     else played_through < n_reg
     cum <- cumsum(g$pts_a - g$pts_b)
     ks <- 2:n_reg
     ks <- ks[ks <= played_through + 1]          # states actually reached
     if (!length(ks)) return(NULL)
     d <- cum[ks - 1]
-    h <- if (all(is.na(g$hammer_a))) rep(NA, length(ks)) else g$hammer_a[pmin(ks, nrow(g))]
-    # hammer going into end k: the hammer_a column is defined for played ends;
-    # for the conceded end k = played_through + 1, derive it from end k-1's result
+    h <- rep(NA, length(ks))
+    # hammer going into end k, derived from end k-1's hammer and result
     if (!all(is.na(g$hammer_a))) {
       prev <- ks - 1
-      h <- ifelse(g$pts_a[prev] > 0, FALSE, ifelse(g$pts_b[prev] > 0, TRUE, g$hammer_a[prev]))
+      blank_next <- if (blank_keeps) g$hammer_a[prev] else !g$hammer_a[prev]
+      h <- ifelse(g$pts_a[prev] > 0, FALSE, ifelse(g$pts_b[prev] > 0, TRUE, blank_next))
     }
     data.frame(match_id = g$match_id[1], k = ks, deficit = abs(d),
                ends_left = n_reg - ks + 1,
                trailer_hammer = ifelse(d < 0, h, !h),
-               conceded = ks == played_through + 1 & played_through < n_reg)
+               conceded = ks == played_through + 1 & played_through < n_reg & conceded_game)
   })
   out <- do.call(rbind, out)
   out[out$deficit > 0, ]
