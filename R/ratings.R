@@ -18,10 +18,21 @@ elo_expect <- function(r_a, r_b) 1 / (1 + 10^((r_b - r_a) / 400))
 
 mov_mult <- function(margin) log(abs(margin) + 1) / log(2)  # 1 for margin 1, ~1.58 for 2...
 
-# Between-season regression toward the mean: at each new season (Sept 1) every
-# rating moves this share of the way back to INIT_RATING. Careers are long, so
-# all history is kept, but older results fade. Tuned in the backtest.
-SEASON_DECAY <- 0.15
+# Recency weighting in 4-year blocks (user's spec): a game's update size is
+# scaled by BLOCK_DECAY ^ (number of full 4-year blocks since it was played).
+#   last 4 years: 1   |   5-8 years ago: 0.5   |   9-12 years ago: 0.25
+# Ages are measured from today, so weights shift as years pass (and the 12-year
+# history window in R/curlit.R drops the oldest year each January).
+BLOCK_YEARS <- 4
+BLOCK_DECAY <- 0.5
+game_weight <- function(date, today = Sys.Date()) {
+  age <- as.numeric(today - date) / 365.25
+  BLOCK_DECAY ^ pmax(0, floor(age / BLOCK_YEARS))
+}
+
+# Between-season regression toward the mean. Off by default: the block weights
+# above handle recency. Kept as a knob for the backtest.
+SEASON_DECAY <- 0
 
 season_of <- function(d) {
   y <- as.integer(format(d, "%Y")); m <- as.integer(format(d, "%m"))
@@ -30,11 +41,15 @@ season_of <- function(d) {
 
 # games:   data.frame with match_id, date, score_a, score_b, hammer_a_e1
 # lineups: data.frame with match_id, side ("a"/"b"), player_id
-# seed:    optional named numeric of starting ratings for new players (e.g.
-#          mixed doubles seeded from 4-player ratings); others start at init
+# seed:    optional named numeric of starting ratings for new players; others start at init
+# blend:   optional list(other = named ratings, w = weight). The rating used for
+#          expectations is w * own + (1 - w) * other (e.g. mixed doubles = 2/3
+#          doubles performance + 1/3 4-player). Updates go to `own`, scaled by 1/w so
+#          the blended rating moves at the normal speed. Players missing from
+#          `other` count as average there.
 # Returns list(ratings = named numeric (final), history = per-game pregame ratings)
 run_elo <- function(games, lineups, k = K_FACTOR, hammer_elo = HAMMER_ELO,
-                    init = INIT_RATING, decay = SEASON_DECAY, seed = NULL) {
+                    init = INIT_RATING, decay = SEASON_DECAY, seed = NULL, blend = NULL) {
   games <- games[order(games$date, games$match_id), ]
   r <- numeric(0)                      # named by player_id
   n_games <- integer(0)
@@ -64,7 +79,13 @@ run_elo <- function(games, lineups, k = K_FACTOR, hammer_elo = HAMMER_ELO,
     pb <- as.character(lu$player_id[lu$side == "b"])
     if (length(pa) == 0 || length(pb) == 0) next
 
-    ra <- mean(get_r(pa)); rb <- mean(get_r(pb))
+    eff <- function(ids) {
+      own <- get_r(ids)
+      if (is.null(blend)) return(own)
+      o <- blend$other[ids]; o[is.na(o)] <- init     # no rating in the other format = average
+      blend$w * own + (1 - blend$w) * o
+    }
+    ra <- mean(eff(pa)); rb <- mean(eff(pb))
     h <- if (is.na(g$hammer_a_e1)) 0 else if (g$hammer_a_e1) hammer_elo else -hammer_elo
     e_a <- elo_expect(ra + h, rb)
 
@@ -74,7 +95,8 @@ run_elo <- function(games, lineups, k = K_FACTOR, hammer_elo = HAMMER_ELO,
 
     if (g$score_a == g$score_b) next
     s_a <- as.numeric(g$score_a > g$score_b)
-    delta <- k * mov_mult(g$score_a - g$score_b) * (s_a - e_a)
+    delta <- k * game_weight(g$date) * mov_mult(g$score_a - g$score_b) * (s_a - e_a)
+    if (!is.null(blend)) delta <- delta / blend$w
     r[pa] <- r[pa] + delta; r[pb] <- r[pb] - delta
     n_games[pa] <- n_games[pa] + 1L; n_games[pb] <- n_games[pb] + 1L
   }

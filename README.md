@@ -24,8 +24,8 @@ automatically several times a day.
 
 1. **Individual Elo everywhere.** Every player has their own rating; a team (club team, country, mixed doubles pair) is
    the average of its confirmed line-up. Players are linked across the Grand Slam and World Curling feeds by name, so a
-   rating follows a player from the Slams to the Worlds. Mixed doubles is a separate pool seeded from each player's
-   4-player rating. All history counts, with ratings drifting part-way back to average each off-season. Every player on a side gets the same update, scaled by margin of victory; first-end hammer is
+   rating follows a player from the Slams to the Worlds. Recency in 4-year blocks: the last 4 years count fully,
+   5-8 years ago half, 9-12 years ago a quarter. Mixed doubles rating = 2/3 doubles results + 1/3 4-player rating. Every player on a side gets the same update, scaled by margin of victory; first-end hammer is
    in the expected score so the coin toss isn't credited as skill. All games count equally.
 2. **End model.** Multinomial logit for the end result from the hammer team's side (steal 3+ … score 4+) given the
    rating gap.

@@ -700,12 +700,16 @@ function viewAbout() {
   <p>Every player has their own Elo, and a team is the average of the players in its confirmed line-up: club teams at the
   Slams, countries at World Curling events, and mixed doubles pairs alike. Players are linked across sources by name, so a
   player's rating follows them from the Slams to the Worlds. A substitute or a new national line-up moves the team rating
-  automatically. Mixed doubles is its own rating pool (a different game), with each player's starting doubles rating seeded
-  from their 4-player rating. Careers are long, so all history counts, but ratings drift part of the way back to average each
-  off-season, so recent results matter more. Updates scale with the margin of victory, and the expected result accounts for
-  who had hammer in the first end. All games count the same.</p>
-  <p>Before a World Curling event publishes its line-ups, teams are projected: 4-player from the Grand Slam team of the
-  listed skip, mixed doubles from the country's most recent pair. Teams with no known line-up get a below-average default.</p>
+  automatically. Updates scale with the margin of victory, and the expected result accounts for who had hammer in the
+  first end. No event counts more than another.</p>
+  <p><b>Recency, in 4-year blocks.</b> History covers the last 12 years. Results from the last 4 years count in full; 5-8
+  years ago count half as much; 9-12 years ago a quarter. As years pass, games move into older blocks and the oldest
+  year drops out each January.</p>
+  <p><b>Mixed doubles</b> is a different game, so it has its own rating: two-thirds a player's doubles results, one-third
+  their 4-player rating (4-player counts half as much as doubles). A strong team curler with no doubles games starts at a
+  third of their 4-player edge and has to prove it in doubles.</p>
+  <p>Before an international event publishes its line-ups, each country is assumed to send its four highest-rated active
+  players (best woman + best man in mixed doubles).</p>
 
   <h2>2. Scoring an end</h2>
   <p>For any rating gap, a fitted model gives the chance of every end result from the hammer team's side (steal 3+ … score 4+;

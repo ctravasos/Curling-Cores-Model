@@ -135,11 +135,20 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   mg <- mg[!is.na(mg$score_a), ]
   md_lu <- wcf_ids[wcf_ids$match_id %in% mg$match_id, c("match_id", "side", "player_id")]
   rated <- mg[mg$match_id %in% md_lu$match_id, ]
-  # Seed each player's doubles rating from their 4-player rating
-  # Seed doubles ratings from 4-player, shrunk toward average: team skill only
-  # partly carries over to doubles. Tuned in the backtest.
-  seed_md <- INIT_RATING + MD_SEED_WEIGHT * (ratings_t - INIT_RATING)
-  elo_m <- run_elo(rated, md_lu, seed = seed_md)
+  # Mixed doubles rating = MD_WEIGHT x doubles performance + (1 - MD_WEIGHT) x
+  # 4-player rating (user's spec: 4-player counts half as much as doubles, so
+  # 2/3 vs 1/3). Doubles performance is an Elo on doubles games only, starting
+  # at 1500 (average) for everyone, so a player with no doubles games gets a
+  # third of their 4-player edge, not all of it.
+  elo_md <- run_elo(rated, md_lu, blend = list(other = ratings_t, w = MD_WEIGHT))
+  perf <- elo_md$ratings
+  all_ids <- union(names(ratings_t), names(perf))
+  p_all <- setNames(rep(INIT_RATING, length(all_ids)), all_ids); p_all[names(perf)] <- perf
+  t_all <- setNames(rep(INIT_RATING, length(all_ids)), all_ids)
+  t_all[intersect(all_ids, names(ratings_t))] <- ratings_t[intersect(all_ids, names(ratings_t))]
+  blended <- MD_WEIGHT * p_all + (1 - MD_WEIGHT) * t_all
+  seed_md <- blended                                # every player's doubles rating (incl. no doubles games)
+  elo_m <- list(ratings = blended, n_games = elo_md$n_games, history = elo_md$history)
 
   # End + concession models use every mixed doubles game with a linescore (they
   # need a rating gap, so games without line-ups get a 0 gap: same as even teams)
@@ -152,10 +161,10 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   end_model_m <- fit_end_model(build_end_data(me, mg, hist_m, levels = END_LEVELS_MD))
   concede_m <- fit_concede_model(build_concede_data(me, mg, blank_keeps = FALSE))
 
-  Mm <- list(ratings = elo_m$ratings, n_games = elo_m$n_games, history = elo_m$history,
+  Mm <- list(ratings = elo_m$ratings, perf = perf, n_games = elo_m$n_games, history = elo_m$history,
              end_model = end_model_m, concede_model = concede_m,
              games = rated, lineups = md_lu, n_linescore_games = nrow(mg),
-             fitted = Sys.time(), blank_keeps = FALSE, seed = seed_md)
+             fitted = Sys.time(), blank_keeps = FALSE, seed = seed_md, md_weight = MD_WEIGHT)
 
   # Player country + gender. Grand Slam-only players: gender from their Slam
   # pool; country from Slam teammates who do have one (majority).
@@ -187,7 +196,7 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   list(team = M, mixed = Mm, registry = reg, wcf_lineups = wcf_ids, players = meta, wt = wt, wm = wm)
 }
 
-MD_SEED_WEIGHT <- 0.5
+MD_WEIGHT <- 2/3     # mixed doubles rating: 2/3 doubles performance + 1/3 4-player (user spec)
 
 # Back-compat for Curling.Rmd: 4-player from Grand Slam only
 fit_all <- function(cl) {
