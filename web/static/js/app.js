@@ -734,9 +734,13 @@ function viewAbout() {
   <ul>
     <li>4-player data is Grand Slam of Curling only, from October 2024. Olympics / Worlds / national championships aren't in
       the ratings yet.</li>
-    <li>Individual line-ups are available from the Grand Slams (Oct 2024 on) and from World Curling events this season.
-      Earlier World Curling events and the Olympics have no line-ups in the feeds yet, so they're not in the ratings; adding
-      the World Curling result books (back to ~2016) is next. Mixed doubles samples are small for now.</li>
+    <li>History is a rolling 12-year window (currently 2014 on): World Curling results books (Worlds, Olympics, European / Pan Continental,
+      qualifiers, mixed doubles), Grand Slams from Oct 2024, and World Curling live scoring this season. Tour events
+      outside the Slams aren't included.</li>
+    <li>Rating settings (update speed, off-season decay, how much 4-player skill carries into doubles) aren't tuned yet,
+      so ratings can spread too far apart and outright favourites can look too strong.</li>
+    <li>Projected line-ups for international events take a country's four best active players literally: they can mix
+      club teams or include a recently retired player until the real line-up is published.</li>
     <li>The mixed doubles power play isn't modelled separately.</li>
     <li>The end model uses the rating gap only, not the score or the end number, so pregame expected totals barely move between
       matchups. Totals respond to the game state once it's live.</li>

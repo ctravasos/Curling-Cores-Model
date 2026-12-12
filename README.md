@@ -46,7 +46,7 @@ The engine runs in the browser ([`web/static/js/engine.js`](web/static/js/engine
 **Data**: [Grand Slam of Curling](https://www.thegrandslamofcurling.com) match JSON from October 2024 (end-by-end
 linescores, first-end hammer, line-ups with player IDs), and the [World Curling](https://livescores.worldcurling.org)
 live-scoring API (current season, with per-game line-ups), and the [CURLIT results books](https://curlit.com/results)
-for history: ~100 books from 2014 on (World Championships, Olympics, European / Pan Continental, qualifiers, mixed
+for history over a rolling 12-year window, currently 2014 on (World Championships, Olympics, European / Pan Continental, qualifiers, mixed
 doubles), parsed for linescores, first-end hammer and full line-ups. About 4,700 4-player and 2,000 mixed doubles
 games are rated, over 1,300 players.
 

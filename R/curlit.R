@@ -18,7 +18,11 @@ CURLIT_DIR  <- "data/raw/curlit"
 # senior World / Olympic / continental events in 4-player and mixed doubles.
 CURLIT_PREFIX <- c("WMCC", "WWCC", "WMDCC", "OWG", "ECC", "PCCC", "PACC", "OQE", "WQE",
                    "WMDQE", "CWC")
-CURLIT_FROM   <- 2014L
+# Rolling history window: games from Jan 1 of the year HISTORY_YEARS ago (2014 in
+# 2026, 2015 from Jan 2027, ...). Older books drop off automatically as years pass.
+HISTORY_YEARS <- 12L
+HISTORY_START <- as.Date(sprintf("%d-01-01", as.integer(format(Sys.Date(), "%Y")) - HISTORY_YEARS))
+CURLIT_FROM   <- as.integer(format(HISTORY_START, "%Y"))   # books from this year; games cut at HISTORY_START
 
 curlit_list_books <- function() {
   h <- wcf_get(paste0(CURLIT_BASE, "results"))
@@ -39,6 +43,7 @@ curlit_fetch_text <- function(pdf_path, pdftotext = Sys.which("pdftotext")) {
   if (file.exists(txt)) return(txt)
   if (!nzchar(pdftotext)) stop("pdftotext not found (install poppler-utils)")
   tmp <- tempfile(fileext = ".pdf")
+  old_to <- getOption("timeout"); options(timeout = max(600, old_to)); on.exit(options(timeout = old_to), add = TRUE)
   ok <- tryCatch({ utils::download.file(paste0(CURLIT_BASE, pdf_path), tmp, mode = "wb", quiet = TRUE); TRUE },
                  error = function(e) FALSE)
   if (!ok) return(NA_character_)
@@ -246,6 +251,9 @@ curlit_parse_all <- function(dir = CURLIT_DIR) {
   e <- do.call(rbind, lapply(parts, `[[`, "ends"))
   l <- do.call(rbind, lapply(parts, `[[`, "lineups"))
   if (is.null(g)) return(NULL)
+  # Drop games before the history window
+  old <- g$match_id[!is.na(g$date) & g$date < HISTORY_START]
+  g <- g[!g$match_id %in% old, ]; e <- e[!e$match_id %in% old, ]; l <- l[!l$match_id %in% old, ]
   md_ids <- unique(l$match_id[l$slot %in% c("F", "M")])
   g$group[g$match_id %in% md_ids] <- "Mixed Doubles"
   women <- grepl("WWCC|_Women|Women", g$book)
