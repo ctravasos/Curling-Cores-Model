@@ -35,6 +35,8 @@ jobs:
             any::jsonlite
             any::nnet
 
+      - run: sudo apt-get install -y poppler-utils     # pdftotext for the results books
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -14,7 +14,11 @@ automatically several times a day.
 - **Price a game**: pick any two teams or open an upcoming game, set first-end hammer, then fill in the linescore
   end by end. Moneyline, spreads (±1.5 to ±3.5) and totals update to the state after each completed end, alongside
   the pregame price and the full final-margin distribution. The state is in the URL, so a priced game can be shared.
-- **Ratings**: team and player Elo for men and women; country-pair Elo for mixed doubles.
+- **Ratings**: a Teams tab (club teams, mixed doubles pairs) and an Individuals tab: every player's Elo, filterable by
+  country and pool. Tick up to four players (two for mixed doubles) to build a custom team, see its rating, and price
+  it against any team.
+- **International events**: until a country's line-up is confirmed, it's assumed to be the country's four
+  highest-rated active players (best woman + best man in mixed doubles).
 
 ## How it works
 
@@ -41,7 +45,10 @@ The engine runs in the browser ([`web/static/js/engine.js`](web/static/js/engine
 
 **Data**: [Grand Slam of Curling](https://www.thegrandslamofcurling.com) match JSON from October 2024 (end-by-end
 linescores, first-end hammer, line-ups with player IDs), and the [World Curling](https://livescores.worldcurling.org)
-live-scoring API for mixed doubles (World Championships and qualifiers, 2025-26 onward).
+live-scoring API (current season, with per-game line-ups), and the [CURLIT results books](https://curlit.com/results)
+for history: ~100 books from 2014 on (World Championships, Olympics, European / Pan Continental, qualifiers, mixed
+doubles), parsed for linescores, first-end hammer and full line-ups. About 4,700 4-player and 2,000 mixed doubles
+games are rated, over 1,300 players.
 
 ## Files
 
@@ -49,6 +56,7 @@ live-scoring API for mixed doubles (World Championships and qualifiers, 2025-26 
 |---|---|
 | [`R/gsoc.R`](R/gsoc.R) | Grand Slam: downloads and parses games; infers concessions and hammer by end |
 | [`R/wcf.R`](R/wcf.R) | World Curling mixed doubles: downloads sessions and schedules, parses games |
+| [`R/curlit.R`](R/curlit.R) | World Curling results books (PDF): download, text-extract, parse games and line-ups |
 | [`R/players.R`](R/players.R) | player registry: links World Curling names to Grand Slam player IDs |
 | [`R/events.R`](R/events.R) | groups games into tournaments and reads each event's playoff format |
 | [`R/ratings.R`](R/ratings.R) | player Elo |
@@ -68,4 +76,5 @@ Rscript run.R build    # fits the model and renders the site into site/
 Rscript run.R serve    # preview at http://localhost:8000
 ```
 
-Needs R with `jsonlite` and `nnet` (plus `httpuv` for `serve`), and Node.js for the parity test.
+Needs R with `jsonlite` and `nnet` (plus `httpuv` for `serve`), `pdftotext` (poppler) for the results books, and
+Node.js for the parity test.

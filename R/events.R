@@ -67,7 +67,7 @@ build_events <- function(d, wt, wm, fits, today = Sys.Date(), keep_days = 45) {
 
   # ---------------- World Curling 4-player: one event per competition x division
   if (!is.null(wt$games)) {
-    proj <- project_team_lineups(fits, gl)
+    proj <- project_team_lineups(fits, wt)
     wkey <- paste(wt$games$event, wt$games$group, sep = " | ")
     for (k in unique(wkey)) {
       eg <- wt$games[wkey == k, ]
@@ -79,7 +79,7 @@ build_events <- function(d, wt, wm, fits, today = Sys.Date(), keep_days = 45) {
 
   # ---------------- Mixed doubles (World Curling): one event per competition
   mg <- wm$games
-  proj_md <- project_md_lineups(wm, wcf_lu)
+  proj_md <- project_md_lineups(fits, wm)
   for (ev in unique(mg$event)) {
     eg <- mg[mg$event == ev, ]
     if (max(eg$date, na.rm = TRUE) < today - keep_days) next
@@ -89,40 +89,47 @@ build_events <- function(d, wt, wm, fits, today = Sys.Date(), keep_days = 45) {
   Filter(Negate(is.null), events)
 }
 
-# Projected 4-player line-ups for World Curling events: "event|pool|NOC" -> player
-# IDs of the Grand Slam team whose name matches the event's listed skip.
-project_team_lineups <- function(fits, gl) {
+# Until a country's line-up is confirmed for an event, assume it sends its
+# strongest group: the four highest-rated active players of that country and
+# gender (4-player), or its best woman + best man (mixed doubles).
+# "Active" = played within ACTIVE_DAYS of the event.
+ACTIVE_DAYS <- 400   # ~ one season + an off-season: who is actually competing now
+
+best_four <- function(meta, ratings, noc, gender, before, n = 4) {
+  p <- meta[!is.na(meta$noc) & meta$noc == noc & !is.na(meta$gender) & meta$gender == gender &
+            !is.na(meta$last_game) & meta$last_game >= before - ACTIVE_DAYS, ]
+  if (!nrow(p)) return(character(0))
+  r <- ratings[p$player_id]; r[is.na(r)] <- INIT_RATING
+  head(p$player_id[order(-r)], n)
+}
+
+project_team_lineups <- function(fits, wt) {
   out <- list()
-  gg <- fits$team$gsoc_games
-  for (i in seq_len(nrow(WCF_TEAM))) {
-    sk <- wcf_skips(WCF_TEAM$comp[i], WCF_TEAM$event[i], WCF_TEAM$season[i])
-    if (is.null(sk)) next
-    ev <- WCF_TEAM$name[i]; pool <- WCF_TEAM$pool[i]
-    tn <- unique(c(gg$team_a[gg$pool == pool], gg$team_b[gg$pool == pool]))
-    tkey <- norm_name(sub("^[A-Z][.] ", "", tn))     # "Y. Schwaller" -> SCHWALLER
-    for (j in seq_len(nrow(sk))) {
-      hit <- tn[tkey == norm_name(wcf_surname(sk$skip[j]))]
-      if (!length(hit)) next
-      gx <- gg[gg$team_a %in% hit | gg$team_b %in% hit, ]
-      gx <- gx[order(gx$date, decreasing = TRUE), ][1, ]
-      side <- if (gx$team_a %in% hit) "a" else "b"
-      out[[paste(ev, pool, sk$noc[j], sep = "|")]] <-
-        as.character(gl$player_id[gl$match_id == gx$match_id & gl$side == side])
+  if (is.null(wt$games)) return(out)
+  for (k in unique(paste(wt$games$event, wt$games$group, sep = "|"))) {
+    eg <- wt$games[paste(wt$games$event, wt$games$group, sep = "|") == k, ]
+    gender <- if (tolower(eg$group[1]) == "women") "W" else "M"
+    start <- min(eg$date, na.rm = TRUE)
+    for (noc in unique(c(eg$team_a_id, eg$team_b_id))) {
+      ids <- best_four(fits$players, fits$team$ratings, noc, gender, start)
+      if (length(ids)) out[[paste(eg$event[1], tolower(eg$group[1]), noc, sep = "|")]] <- ids
     }
   }
   out
 }
 
-# Projected mixed doubles pairs: NOC -> most recent confirmed pair (any event)
-project_md_lineups <- function(wm, wcf_lu) {
-  g <- wm$games[order(wm$games$date, decreasing = TRUE), ]
-  g <- g[g$match_id %in% wcf_lu$match_id, ]
+project_md_lineups <- function(fits, wm) {
   out <- list()
-  for (i in seq_len(nrow(g))) for (side in c("a", "b")) {
-    noc <- if (side == "a") g$team_a_id[i] else g$team_b_id[i]
-    if (!is.null(out[[noc]])) next
-    p <- wcf_lu$player_id[wcf_lu$match_id == g$match_id[i] & wcf_lu$side == side]
-    if (length(p) == 2) out[[noc]] <- as.character(p)
+  if (is.null(wm$games)) return(out)
+  # mixed doubles rating where they have one, else their 4-player rating (the seed)
+  r <- fits$mixed$seed; r[names(fits$mixed$ratings)] <- fits$mixed$ratings
+  for (ev in unique(wm$games$event)) {
+    eg <- wm$games[wm$games$event == ev, ]
+    start <- min(eg$date, na.rm = TRUE)
+    for (noc in unique(c(eg$team_a_id, eg$team_b_id))) {
+      ids <- c(best_four(fits$players, r, noc, "W", start, 1), best_four(fits$players, r, noc, "M", start, 1))
+      if (length(ids) == 2) out[[paste(ev, noc, sep = "|")]] <- ids
+    }
   }
   out
 }
@@ -166,7 +173,7 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
       p <- lu_ev$player_id[lu_ev$match_id == x & lu_ev$side == side_of(x, tid)]
       if (length(p)) return(list(ids = as.character(p), projected = FALSE))
     }
-    pk <- if (fmt_key == "mixed") tid else paste(eg$event[1], tolower(eg$group[1]), tid, sep = "|")
+    pk <- if (fmt_key == "mixed") paste(eg$event[1], tid, sep = "|") else paste(eg$event[1], tolower(eg$group[1]), tid, sep = "|")
     p <- projected[[pk]]
     if (length(p)) return(list(ids = as.character(p), projected = TRUE))
     list(ids = character(0), projected = FALSE)

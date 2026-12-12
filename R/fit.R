@@ -38,9 +38,67 @@ fill_scores_from_ends <- function(games, ends) {
   games
 }
 
+# Results-book (CURLIT PDF) games -> the same shape as World Curling live-API
+# games, so both feed the Elo the same way. Line-up slots 4/3/2/1/A/F/M map to
+# FOURTH/THIRD/SECOND/LEAD/ALTERNATE/FEMALE/MALE.
+SLOT_POS <- c("4" = "FOURTH", "3" = "THIRD", "2" = "SECOND", "1" = "LEAD", A = "ALTERNATE",
+              F = "FEMALE", M = "MALE")
+curlit_as_wcf <- function(cb, live_games) {
+  if (is.null(cb) || is.null(cb$games)) return(NULL)
+  g <- cb$games
+  # Same event in both sources (this season): keep the live API copy
+  if (!is.null(live_games) && nrow(live_games)) {
+    dup <- paste(g$date, g$team_a_id, g$team_b_id) %in% paste(live_games$date, live_games$team_a_id, live_games$team_b_id) |
+           paste(g$date, g$team_b_id, g$team_a_id) %in% paste(live_games$date, live_games$team_a_id, live_games$team_b_id)
+    g <- g[!dup, ]
+  }
+  g$team_a_id <- ifelse(g$team_a_id == "GBR", "SCO", g$team_a_id)   # Britain plays as Scotland at Worlds
+  g$team_b_id <- ifelse(g$team_b_id == "GBR", "SCO", g$team_b_id)
+  lu <- cb$lineups[cb$lineups$match_id %in% g$match_id, ]
+  lu <- data.frame(match_id = lu$match_id, side = lu$side, team_noc = lu$team_noc, player = lu$player,
+                   position = unname(SLOT_POS[lu$slot]), role = lu$role, stringsAsFactors = FALSE)
+  list(games = g, ends = cb$ends[cb$ends$match_id %in% g$match_id, ], lineups = lu)
+}
+
+# Each player's country (most recent World Curling NOC) and gender (from the
+# pool they play in: men / women 4-player, or the F / M slot in mixed doubles).
+player_meta <- function(wcf_ids, games_all) {
+  x <- merge(wcf_ids, games_all[, c("match_id", "date", "team_a_id", "team_b_id", "pool")], by = "match_id")
+  x$noc <- ifelse(x$side == "a", x$team_a_id, x$team_b_id)
+  x$gender <- ifelse(x$position == "FEMALE" | x$pool == "women", "W",
+              ifelse(x$position == "MALE" | x$pool == "men", "M", NA))
+  x <- x[order(x$date, decreasing = TRUE), ]
+  latest <- x[!duplicated(x$player_id), ]
+  g <- tapply(x$gender, x$player_id, function(v) { v <- v[!is.na(v)]; if (length(v)) names(sort(table(v), decreasing = TRUE))[1] else NA })
+  data.frame(player_id = latest$player_id, noc = latest$noc, gender = unname(g[latest$player_id]),
+             last_wcf = latest$date, stringsAsFactors = FALSE)
+}
+
 # cl: gsoc_clean() output; d: gsoc_parse_all(); wt / wm: wcf_parse_all() for
-# 4-player and mixed doubles; wlu: wcf_read_lineups().
-fit_everything <- function(cl, d, wt, wm, wlu) {
+# 4-player and mixed doubles; wlu: wcf_read_lineups(); cb: curlit_parse_all().
+fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
+  live_all <- rbind(if (!is.null(wt$games)) wt$games[, c("date", "team_a_id", "team_b_id")],
+                    if (!is.null(wm$games)) wm$games[, c("date", "team_a_id", "team_b_id")])
+  ca <- curlit_as_wcf(cb, live_all)
+  if (!is.null(ca)) {
+    wlu <- rbind(wlu, ca$lineups[, names(wlu)])
+    ct <- ca$games[ca$games$pool != "mixed", ]; cm <- ca$games[ca$games$pool == "mixed", ]
+    cols <- intersect(names(ct), c(GAME_COLS, "time", "session", "sheet", "status"))
+    add <- function(w, x) {
+      if (!nrow(x)) return(w)
+      x$status <- "Match Completed"; x$time <- ""; x$sheet <- ""; x$session <- NA_integer_
+      keep <- intersect(names(w$games %||% x), names(x))
+      ce <- ca$ends[ca$ends$match_id %in% x$match_id, ]
+      ce$conceded_game <- x$conceded_game[match(ce$match_id, x$match_id)]
+      ce$hammer_a <- NA
+      # hammer by end: blank keeps it in 4-player, passes it in mixed doubles
+      ce <- if (all(x$pool == "mixed")) add_hammer_md(ce, x) else add_hammer(ce, x)
+      ecols <- if (is.null(w$ends)) names(ce) else intersect(names(w$ends), names(ce))
+      list(games = rbind(if (!is.null(w$games)) w$games[, keep], x[, keep]),
+           ends = rbind(if (!is.null(w$ends)) w$ends[, ecols], ce[, ecols]))
+    }
+    wt <- add(wt, ct); wm <- add(wm, cm)
+  }
   reg <- build_registry(usable_lineups(d$lineups), wlu)
   wcf_ids <- wcf_lineups_to_ids(wlu, reg)
 
@@ -78,7 +136,10 @@ fit_everything <- function(cl, d, wt, wm, wlu) {
   md_lu <- wcf_ids[wcf_ids$match_id %in% mg$match_id, c("match_id", "side", "player_id")]
   rated <- mg[mg$match_id %in% md_lu$match_id, ]
   # Seed each player's doubles rating from their 4-player rating
-  elo_m <- run_elo(rated, md_lu, seed = ratings_t)
+  # Seed doubles ratings from 4-player, shrunk toward average: team skill only
+  # partly carries over to doubles. Tuned in the backtest.
+  seed_md <- INIT_RATING + MD_SEED_WEIGHT * (ratings_t - INIT_RATING)
+  elo_m <- run_elo(rated, md_lu, seed = seed_md)
 
   # End + concession models use every mixed doubles game with a linescore (they
   # need a rating gap, so games without line-ups get a 0 gap: same as even teams)
@@ -94,10 +155,39 @@ fit_everything <- function(cl, d, wt, wm, wlu) {
   Mm <- list(ratings = elo_m$ratings, n_games = elo_m$n_games, history = elo_m$history,
              end_model = end_model_m, concede_model = concede_m,
              games = rated, lineups = md_lu, n_linescore_games = nrow(mg),
-             fitted = Sys.time(), blank_keeps = FALSE, seed = ratings_t)
+             fitted = Sys.time(), blank_keeps = FALSE, seed = seed_md)
 
-  list(team = M, mixed = Mm, registry = reg, wcf_lineups = wcf_ids)
+  # Player country + gender. Grand Slam-only players: gender from their Slam
+  # pool; country from Slam teammates who do have one (majority).
+  games_all <- rbind(team_games[, c("match_id", "date", "team_a_id", "team_b_id", "pool")],
+                     rated[, c("match_id", "date", "team_a_id", "team_b_id", "pool")])
+  meta <- player_meta(wcf_ids, games_all)
+  gl <- data.frame(match_id = as.character(cl$lineups$match_id), side = cl$lineups$side,
+                   player_id = as.character(cl$lineups$player_id))
+  gl$pool <- gs$pool[match(gl$match_id, as.character(gs$match_id))]
+  slam_gender <- tapply(gl$pool, gl$player_id, function(v) if (mean(v == "women") > 0.5) "W" else "M")
+  miss <- setdiff(names(slam_gender), meta$player_id)
+  if (length(miss)) meta <- rbind(meta, data.frame(player_id = miss, noc = NA_character_,
+                                  gender = unname(slam_gender[miss]), last_wcf = as.Date(NA)))
+  meta$gender[is.na(meta$gender)] <- slam_gender[meta$player_id[is.na(meta$gender)]]
+  # Country from teammates: most common NOC among their Slam teammates
+  key <- paste(gl$match_id, gl$side)
+  noc_of <- setNames(meta$noc, meta$player_id)
+  for (pid in meta$player_id[is.na(meta$noc)]) {
+    mates <- gl$player_id[key %in% key[gl$player_id == pid] & gl$player_id != pid]
+    n <- noc_of[mates]; n <- n[!is.na(n)]
+    if (length(n) >= 2) { t <- sort(table(n), decreasing = TRUE); if (t[1] / length(n) >= 0.6) meta$noc[meta$player_id == pid] <- names(t)[1] }
+  }
+  # Last game anywhere (for "active" filtering)
+  last_any <- tapply(c(as.character(team_games$date[match(team_lu$match_id, team_games$match_id)]),
+                       as.character(rated$date[match(md_lu$match_id, rated$match_id)])),
+                     c(team_lu$player_id, md_lu$player_id), max)
+  meta$last_game <- as.Date(last_any[meta$player_id])
+
+  list(team = M, mixed = Mm, registry = reg, wcf_lineups = wcf_ids, players = meta, wt = wt, wm = wm)
 }
+
+MD_SEED_WEIGHT <- 0.5
 
 # Back-compat for Curling.Rmd: 4-player from Grand Slam only
 fit_all <- function(cl) {

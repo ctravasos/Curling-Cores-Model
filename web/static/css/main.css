@@ -196,3 +196,22 @@ a.game-card.done { opacity: .85; }
 .warn-banner { margin: 0 0 12px; padding: 10px 14px; border-radius: var(--radius); background: #4a3412; color: #ffd98a;
   font-size: var(--fs-sm); border: 1px solid #6b4a17; }
 .warn-banner.soft { background: var(--surface-2); color: var(--text-secondary); border-color: var(--border); }
+
+/* Ratings sub-tabs + team builder */
+.subtabs { display: flex; gap: 4px; margin: 6px 0 12px; border-bottom: 1px solid var(--surface-2); }
+.subtab { padding: 8px 14px; color: var(--text-secondary); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subtab:hover { color: var(--text); text-decoration: none; }
+.subtab.active { color: var(--text); border-bottom-color: var(--text); }
+.builder { margin: 8px 0 14px; }
+.builder.empty { padding: 12px 14px; border: 1px dashed var(--surface-2); border-radius: var(--radius); }
+.builder-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-sm); }
+.chip-x { background: none; border: none; color: var(--text-secondary); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; }
+.chip-x:hover { color: #fff; }
+.builder-vs { display: flex; gap: 8px; align-items: center; }
+.builder-vs .filter-input { width: 240px; }
+.builder-ml { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--surface-2); }
+tr.picked td { background: color-mix(in srgb, var(--a) 22%, transparent); }
+.pick { cursor: pointer; }

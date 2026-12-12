@@ -265,6 +265,11 @@ function viewPrice(q) {
   if (!A) {
     const pick = (id) => { const t = TEAM[id]; return t ? { id: t.id, name: t.name, lineup: t.lineup || [] } : null; };
     A = pick(q.get("a")); B = pick(q.get("b"));
+    if (q.get("custom")) {
+      const ids = q.get("custom").split(",").filter((id) => DATA.players[id]);
+      const sur = ids.map((id) => DATA.players[id].name.split(" ").slice(-1)[0]);
+      A = { id: "custom", name: "Custom (" + sur.join(" / ") + ")", lineup: ids };
+    }
   }
   const teams = DATA.teams.filter((t) => t.pool === pool && active(t)).sort((x, y) => x.name.localeCompare(y.name));
   const opt = (sel) => `<option value="">Choose team…</option>` +
@@ -379,7 +384,10 @@ function renderPricing(ctx) {
   const setHash = (newLs, newH) => {
     const p = new URLSearchParams();
     if (ev && game) { p.set("e", ev.id); p.set("g", game.id); }
-    else { p.set("pool", pool); p.set("a", A.id); p.set("b", B.id); if (ev) p.set("e", ev.id); }
+    else {
+      p.set("pool", pool); p.set("b", B.id); if (ev) p.set("e", ev.id);
+      if (A.id === "custom") p.set("custom", A.lineup.join(",")); else p.set("a", A.id);
+    }
     if (newH) p.set("h", newH);
     if (newLs.length) p.set("ls", newLs.map((e) => e.join("-")).join(","));
     history.replaceState(null, "", "#/price?" + p.toString());
@@ -473,8 +481,18 @@ function marginChart(A, B, pr) {
 }
 
 // ---------------------------------------------------------------- Ratings
+//   #/ratings?view=teams&pool=men|women|mixed
+//   #/ratings?view=players&pool=...&noc=CAN&pick=id1,id2     (team builder state in the URL)
 function viewRatings(q) {
+  const view = q.get("view") || "teams";
   const pool = q.get("pool") || "men";
+  const tabs = `<div class="subtabs">
+    <a class="subtab ${view === "teams" ? "active" : ""}" href="#/ratings?view=teams&pool=${pool}">Teams</a>
+    <a class="subtab ${view === "players" ? "active" : ""}" href="#/ratings?view=players&pool=${pool}">Individuals</a></div>`;
+  const pills = `<div class="pill-group" id="pool">
+    ${POOLS.map(([k, l]) => `<button class="pill ${pool === k ? "active" : ""}" data-pool="${k}">${l}</button>`).join("")}</div>`;
+  if (view === "players") return viewIndividuals(q, pool, tabs, pills);
+
   const teams = DATA.teams.filter((t) => t.pool === pool && active(t)).sort((x, y) => y.rating - x.rating);
   const isMixed = pool === "mixed";
   const rows = teams.map((t, i) => `<tr>
@@ -485,24 +503,176 @@ function viewRatings(q) {
     <td class="lineup-cell">${(t.lineup || []).map((id) => esc((DATA.players[id] || {}).name || "")).join(", ")}</td>
     <td class="num muted">${esc(t.last_game)}</td></tr>`).join("");
   app.innerHTML = `
-    <h1>Ratings</h1>
+    <h1>Ratings</h1>${tabs}
     <p class="hint">${isMixed
       ? "Mixed doubles pairs. Each player has their own doubles Elo, seeded from their 4-player rating; a pair's rating is the average of the two."
-      : "Player-level Elo. A team's rating is the average of its latest four players, so line-up changes carry over. 1500 = new player."}
+      : "Club teams. A team's rating is the average of its latest four players' individual Elo, so line-up changes carry over."}
       Record is the last 365 days.</p>
-    <div class="filters"><div class="pill-group" id="pool">
-      ${POOLS.map(([k, l]) => `<button class="pill ${pool === k ? "active" : ""}" data-pool="${k}">${l}</button>`).join("")}</div>
-      <input class="filter-input" id="filt" placeholder="Filter teams or players…"></div>
+    <div class="filters">${pills}<input class="filter-input" id="filt" placeholder="Filter teams or players…"></div>
     <div class="table-wrap"><table class="stat-table sortable" id="rt">
       <thead><tr><th data-sort="num">#</th><th data-sort="str">Team</th><th data-sort="num">Rating</th><th data-sort="num">Record (1y)</th>
         <th>${isMixed ? "Pair" : "Line-up"}</th><th data-sort="str">Last game</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
-  app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/ratings?pool=${b.dataset.pool}`; }));
+  app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/ratings?view=teams&pool=${b.dataset.pool}`; }));
   app.querySelector("#filt").addEventListener("input", (e) => {
     const s = e.target.value.toLowerCase();
     app.querySelectorAll("#rt tbody tr").forEach((r) => (r.hidden = s && !r.textContent.toLowerCase().includes(s)));
   });
   sortable(app.querySelector("#rt"));
+}
+
+// Individuals + team builder. Pool decides rating type and team size:
+//   men / women: 4-player Elo, pick 4 (+ 1 alternate isn't rated)
+//   mixed: doubles Elo, pick 1 woman + 1 man
+const NOC_NAMES = { CAN: "Canada", SCO: "Scotland", SUI: "Switzerland", SWE: "Sweden", NOR: "Norway", USA: "United States",
+  JPN: "Japan", KOR: "Korea", ITA: "Italy", GER: "Germany", CHN: "China", CZE: "Czechia", DEN: "Denmark", NED: "Netherlands",
+  AUS: "Australia", NZL: "New Zealand", EST: "Estonia", LAT: "Latvia", AUT: "Austria", FIN: "Finland", ENG: "England",
+  TUR: "Türkiye", HUN: "Hungary", POL: "Poland", ESP: "Spain", FRA: "France", BEL: "Belgium", SVK: "Slovakia",
+  TPE: "Chinese Taipei", HKG: "Hong Kong", MEX: "Mexico", BRA: "Brazil", RUS: "Russia", LTU: "Lithuania", IRL: "Ireland",
+  WAL: "Wales", SLO: "Slovenia", UKR: "Ukraine", ROU: "Romania", KAZ: "Kazakhstan", QAT: "Qatar", PHI: "Philippines",
+  GBR: "Great Britain" };
+const nocName = (n) => NOC_NAMES[n] || n;
+
+function viewIndividuals(q, pool, tabs, pills) {
+  const md = pool === "mixed";
+  const gender = pool === "women" ? "W" : pool === "men" ? "M" : null;
+  const rkey = md ? "rating_md" : "rating";
+  const gkey = md ? "games_md" : "games";
+  const noc = q.get("noc") || "";
+  const showAll = q.get("all") === "1";
+  const pick = (q.get("pick") || "").split(",").filter((id) => DATA.players[id]);
+  const cutoff = new Date(DATA.updated.slice(0, 10) + "T12:00:00"); cutoff.setDate(cutoff.getDate() - 400);
+
+  const all = Object.entries(DATA.players).map(([id, p]) => ({ id, ...p }))
+    .filter((p) => (md ? (p.games_md > 0 || p.games > 0) : p.games > 0))
+    .filter((p) => md || !gender || p.gender === gender);
+  const list = all.filter((p) => (!noc || p.noc === noc) && (showAll || (p.last && new Date(p.last + "T12:00:00") >= cutoff)))
+    .sort((a, b) => b[rkey] - a[rkey]);
+  const nocs = [...new Set(all.map((p) => p.noc).filter(Boolean))].sort((a, b) => nocName(a).localeCompare(nocName(b)));
+
+  const size = md ? 2 : 4;
+  const sel = new Set(pick);
+  const rows = list.slice(0, 500).map((p, i) => `<tr class="${sel.has(p.id) ? "picked" : ""}">
+    <td class="num"><input type="checkbox" class="pick" data-id="${esc(p.id)}" ${sel.has(p.id) ? "checked" : ""}></td>
+    <td class="num muted">${i + 1}</td>
+    <td>${esc(p.name)}</td>
+    <td class="muted">${p.noc ? esc(nocName(p.noc)) : "—"}</td>
+    ${md ? `<td class="muted">${p.gender === "W" ? "W" : p.gender === "M" ? "M" : "—"}</td>` : ""}
+    <td class="num" data-v="${p[rkey]}"><b>${p[rkey].toFixed(0)}</b></td>
+    ${md ? `<td class="num muted" data-v="${p.rating}">${p.games ? p.rating.toFixed(0) : "—"}</td>` : ""}
+    <td class="num" data-v="${p[gkey] || 0}">${p[gkey] || 0}</td>
+    <td class="muted">${esc((p.position || "").toLowerCase())}</td>
+    <td class="num muted">${esc(p.last || "")}</td></tr>`).join("");
+
+  app.innerHTML = `
+    <h1>Ratings</h1>${tabs}
+    <p class="hint">Every player's individual Elo${md ? " (mixed doubles pool, seeded from 4-player)" : ""}. Tick up to ${size} players to build a
+      team: its rating is the average of the picks, and you can price it against any team or another custom team.
+      Showing players active in the last ~13 months${showAll ? " (all shown)" : ""}.</p>
+    <div class="filters">${pills}
+      <select id="noc" class="filter-input"><option value="">All countries</option>
+        ${nocs.map((n) => `<option value="${n}" ${n === noc ? "selected" : ""}>${esc(nocName(n))}</option>`).join("")}</select>
+      <input class="filter-input" id="filt" placeholder="Filter players…">
+      <label class="muted"><input type="checkbox" id="showall" ${showAll ? "checked" : ""}> include inactive</label>
+      ${noc ? `<button class="pill" id="best">Best ${size} from ${esc(nocName(noc))}</button>` : ""}</div>
+    <div id="builder"></div>
+    <div class="table-wrap"><table class="stat-table sortable" id="pt">
+      <thead><tr><th></th><th>#</th><th data-sort="str">Player</th><th data-sort="str">Country</th>${md ? "<th>Sex</th>" : ""}
+        <th data-sort="num">${md ? "MD rating" : "Rating"}</th>${md ? `<th data-sort="num">4-player</th>` : ""}
+        <th data-sort="num">Games</th><th data-sort="str">Position</th><th data-sort="str">Last game</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+
+  const go = (o) => {
+    const p = new URLSearchParams({ view: "players", pool });
+    const v = { noc, all: showAll ? "1" : "", pick: pick.join(","), ...o };
+    for (const k of ["noc", "all", "pick"]) if (v[k]) p.set(k, v[k]);
+    location.hash = "#/ratings?" + p.toString();
+  };
+  app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/ratings?view=players&pool=${b.dataset.pool}`; }));
+  app.querySelector("#noc").addEventListener("change", (e) => go({ noc: e.target.value }));
+  app.querySelector("#showall").addEventListener("change", (e) => go({ all: e.target.checked ? "1" : "" }));
+  app.querySelector("#filt").addEventListener("input", (e) => {
+    const s = e.target.value.toLowerCase();
+    app.querySelectorAll("#pt tbody tr").forEach((r) => (r.hidden = s && !r.textContent.toLowerCase().includes(s)));
+  });
+  const best = app.querySelector("#best");
+  if (best) best.addEventListener("click", () => go({ pick: bestFromCountry(noc, pool).join(",") }));
+  app.querySelectorAll(".pick").forEach((cb) => cb.addEventListener("change", () => {
+    const id = cb.dataset.id;
+    let next = pick.filter((x) => x !== id);
+    if (cb.checked) {
+      if (md) {   // keep at most one woman and one man
+        const g = DATA.players[id].gender;
+        next = next.filter((x) => DATA.players[x].gender !== g || !g);
+      }
+      next.push(id);
+      if (next.length > size) next = next.slice(next.length - size);
+    }
+    go({ pick: next.join(",") });
+  }));
+  sortable(app.querySelector("#pt"));
+  renderBuilder(pick, pool);
+}
+
+// Best N from a country: same rule the site uses for international events
+function bestFromCountry(noc, pool) {
+  const md = pool === "mixed";
+  const cutoff = new Date(DATA.updated.slice(0, 10) + "T12:00:00"); cutoff.setDate(cutoff.getDate() - 400);
+  const ps = Object.entries(DATA.players).map(([id, p]) => ({ id, ...p }))
+    .filter((p) => p.noc === noc && p.last && new Date(p.last + "T12:00:00") >= cutoff);
+  if (md) {
+    const r = (p) => p.rating_md ?? p.rating;
+    const w = ps.filter((p) => p.gender === "W").sort((a, b) => r(b) - r(a))[0];
+    const m = ps.filter((p) => p.gender === "M").sort((a, b) => r(b) - r(a))[0];
+    return [w, m].filter(Boolean).map((p) => p.id);
+  }
+  const g = pool === "women" ? "W" : "M";
+  return ps.filter((p) => p.gender === g && p.games > 0).sort((a, b) => b.rating - a.rating).slice(0, 4).map((p) => p.id);
+}
+
+function renderBuilder(pick, pool) {
+  const box = app.querySelector("#builder");
+  const md = pool === "mixed";
+  const size = md ? 2 : 4;
+  if (!pick.length) { box.innerHTML = `<div class="builder empty muted">Tick players below to build a team (${size} for ${md ? "mixed doubles" : "4-player"}).</div>`; return; }
+  const M = modelFor(md ? "mixed" : "team");
+  const key = md ? "rating_md" : "rating";
+  const rating = E.teamRating(pick, DATA.players, M.init_rating, key);
+  const names = pick.map((id) => DATA.players[id]);
+  // Opponent: any team in this pool, or the URL's custom opponent
+  const opp = DATA.teams.filter((t) => t.pool === pool && active(t)).sort((a, b) => b.rating - a.rating);
+  box.innerHTML = `<div class="to-card builder">
+    <div class="to-card-head"><span class="to-label">Your team${pick.length < size ? ` (${pick.length}/${size})` : ""}</span>
+      <span class="rating-big">${rating.toFixed(0)}</span></div>
+    <div class="builder-row">
+      <div class="chips">${names.map((p, i) => `<span class="chip">${esc(p.name)} <b>${p[key].toFixed(0)}</b>
+        <button class="chip-x" data-i="${i}" title="Remove">×</button></span>`).join("")}</div>
+      <div class="builder-vs"><span class="muted">vs</span>
+        <select id="opp" class="filter-input"><option value="">Choose opponent…</option>
+          ${opp.map((t) => `<option value="${esc(t.id)}">${esc(t.name)} (${t.rating.toFixed(0)})</option>`).join("")}</select>
+        <button class="pill" id="price-it" disabled>Price it</button></div>
+    </div>
+    <div id="builder-price"></div></div>`;
+  box.querySelectorAll(".chip-x").forEach((b) => b.addEventListener("click", () => {
+    const next = pick.filter((_, i) => i !== +b.dataset.i);
+    const p = new URLSearchParams(location.hash.split("?")[1] || ""); p.set("pick", next.join(","));
+    location.hash = "#/ratings?" + p.toString();
+  }));
+  const oppSel = box.querySelector("#opp"), btn = box.querySelector("#price-it");
+  oppSel.addEventListener("change", () => {
+    btn.disabled = !oppSel.value;
+    if (!oppSel.value) { box.querySelector("#builder-price").innerHTML = ""; return; }
+    const t = TEAM[oppSel.value];
+    const pr = E.priceGame(M, { a: rating, b: t.rating }, { end: 1, a: 0, b: 0, hammer: null });
+    box.querySelector("#builder-price").innerHTML = `<div class="builder-ml">
+      <span>Your team <b>${pct(pr.pA)}</b> <span class="muted">${odds(pr.pA)}</span></span>
+      <span>${esc(t.name)} <b>${pct(1 - pr.pA)}</b> <span class="muted">${odds(1 - pr.pA)}</span></span>
+      <span class="muted">Exp. margin ${signed(pr.expMargin, 1)} · total ${pr.expTotal.toFixed(1)}</span></div>`;
+  });
+  // Full pricing (spreads, totals, live) on the Price page with the custom line-up
+  btn.addEventListener("click", () => {
+    location.hash = `#/price?pool=${pool}&custom=${encodeURIComponent(pick.join(","))}&b=${encodeURIComponent(oppSel.value)}`;
+  });
 }
 
 function sortable(table) {

@@ -9,6 +9,8 @@
 
 library(jsonlite)
 
+`%|NA|%` <- function(a, b) if (length(a) == 0 || is.na(a)) b else a
+
 model_json <- function(M) {
   cf <- coef(M$end_model)
   lv <- M$end_model$levels_all %||% END_LEVELS
@@ -96,20 +98,27 @@ export_site_data <- function(fits, d, wt, wm, path = "site/data/model.json", tod
   events <- build_events(d, wt, wm, fits, today = today)
   teams <- c(team_list(M, today), mixed_list(Mm, reg, today))
 
-  # Players referenced anywhere: both ratings per person
-  ids <- unique(c(unlist(lapply(teams, `[[`, "lineup")),
+  # Players: everyone with a rating in either format (Individuals tab), plus
+  # anyone referenced by a team or event. Country / gender from fits$players.
+  ids <- unique(c(names(M$ratings), names(Mm$ratings),
+                  unlist(lapply(teams, `[[`, "lineup")),
                   unlist(lapply(events, function(e) lapply(e$teams, `[[`, "lineup"))),
                   unlist(lapply(events, function(e) lapply(e$games, function(g) c(g$a$lineup, g$b$lineup))))))
   ids <- as.character(ids[!is.na(ids)])
   pos <- c(setNames(as.character(d$lineups$position), as.character(d$lineups$player_id)),
            setNames(fits$wcf_lineups$position, fits$wcf_lineups$player_id))
   pos <- pos[!duplicated(names(pos), fromLast = TRUE)]
-  rt <- function(r, id) { v <- r[id]; if (is.na(v)) NULL else round(unname(v), 1) }
-  players <- lapply(ids, function(id) {
-    list(name = unname(reg$names[id] %||% id) , position = unname(pos[id]),
+  meta <- fits$players; mi <- match(ids, meta$player_id)
+  players <- lapply(seq_along(ids), function(i) {
+    id <- ids[i]
+    nm <- reg$names[id]; if (is.na(nm)) nm <- id
+    list(name = unname(nm), position = unname(pos[id]),
+         noc = if (is.na(mi[i])) NULL else meta$noc[mi[i]] %|NA|% NULL,
+         gender = if (is.na(mi[i])) NULL else meta$gender[mi[i]] %|NA|% NULL,
+         last = if (is.na(mi[i]) || is.na(meta$last_game[mi[i]])) NULL else format(meta$last_game[mi[i]]),
          rating = round(team_rating(id, M$ratings), 1),          # 4-player (1500 if unrated)
-         rating_md = round(team_rating(id, Mm$ratings, init = team_rating(id, M$ratings)), 1),
-         games = unname(M$n_games[id] %||% 0L), games_md = unname(Mm$n_games[id] %||% 0L))
+         rating_md = round(team_rating(id, Mm$ratings, init = team_rating(id, Mm$seed, init = INIT_RATING)), 1),
+         games = unname(M$n_games[id]) %|NA|% 0L, games_md = unname(Mm$n_games[id]) %|NA|% 0L)
   })
   names(players) <- ids
 

@@ -7,7 +7,7 @@
 #
 # Also works inside RStudio: source("run.R") then call update(), build(), serve().
 
-for (f in c("gsoc", "wcf", "players", "engine", "ratings", "models", "fit", "events", "export")) source(file.path("R", paste0(f, ".R")))
+for (f in c("gsoc", "wcf", "curlit", "players", "engine", "ratings", "models", "fit", "events", "export")) source(file.path("R", paste0(f, ".R")))
 
 SITE_DIR <- "site"
 WEB_DIR  <- "web"
@@ -20,6 +20,8 @@ update <- function() {
   gsoc_update()
   message("World Curling (mixed doubles + 4-player) ...")
   wcf_update()
+  message("World Curling results books (history) ...")
+  curlit_update()
 }
 
 build <- function() {
@@ -29,9 +31,11 @@ build <- function() {
   wt  <- wcf_parse_all(WCF_TEAM)      # World Curling 4-player
   wm  <- wcf_parse_all(WCF_MIXED)     # World Curling mixed doubles
   wlu <- wcf_read_lineups()
+  cb  <- curlit_parse_all()           # results-book history (Worlds, Olympics, continentals)
+  if (!is.null(cb)) message("  results books: ", nrow(cb$games), " games, ", length(unique(cb$lineups$player)), " players")
   message("Fitting individual Elo: ", nrow(cl$games), " Grand Slam + ",
-          sum(wt$games$completed), " World Curling 4-player + ", sum(wm$games$completed), " mixed doubles games ...")
-  fits <- fit_everything(cl, d, wt, wm, wlu)
+          sum(wt$games$completed), " World Curling 4-player + ", sum(wm$games$completed), " mixed doubles games (live) ...")
+  fits <- fit_everything(cl, d, wt, wm, wlu, cb)
   message("  ", fits$registry$matched, " World Curling players matched to Grand Slam players")
   dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
   saveRDS(fits$team, "data/processed/model.rds")
