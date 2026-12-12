@@ -28,18 +28,29 @@ infer_format <- function(stage_codes, n_teams) {
   list(qualify = min(qualify, n_teams), byes = byes)
 }
 
-# gsoc: raw parsed GSOC list (gsoc_parse_all); md: wcf_parse_all output.
-# Returns a list of events, each list(id, name, division, pool, start, end, status,
-#   format, teams = [...], games = [...]).
-build_events <- function(d, md, M_team, M_mixed, today = Sys.Date(), keep_days = 45) {
+# d: gsoc_parse_all(); wt / wm: wcf_parse_all() for 4-player and mixed doubles;
+# fits: fit_everything(). Returns a list of events, each list(id, name, division,
+# format_key, start, end, status, format, teams = [...], games = [...], seeds).
+#
+# Line-ups: every game uses its own confirmed line-up when the feed has one. A
+# team's event line-up is its most recent confirmed one in the event; before any
+# is published (upcoming World Curling events) it's projected:
+#   4-player: the Grand Slam team of the skip on the event's teams page
+#   mixed doubles: the country's most recent pair
+build_events <- function(d, wt, wm, fits, today = Sys.Date(), keep_days = 45) {
   events <- list()
+  M_team <- fits$team; M_mixed <- fits$mixed
+  gl <- usable_lineups(d$lineups)
+  gsoc_lu <- data.frame(match_id = as.character(gl$match_id), side = gl$side,
+                        player_id = as.character(gl$player_id))
+  wcf_lu <- fits$wcf_lineups[, c("match_id", "side", "player_id")]
 
   # ---------------- Grand Slam (4-player): one event per series x division
   g <- d$games
   g <- g[!g$event %in% EXCLUDE_EVENTS & !grepl("doubles|^Group|^$", g$group, ignore.case = TRUE) &
          !is.na(g$date) & g$group != "", ]
   # Only Slam-style events where line-ups are real (not the championships' "Player 1" placeholders)
-  lu_ok <- usable_lineups(d$lineups[d$lineups$match_id %in% g$match_id, ])
+  lu_ok <- gl[gl$match_id %in% g$match_id, ]
   # Some events split round robin and playoffs across two series names in the
   # same week (e.g. "GSOC Masters" + "P&H Masters"). Join series that share a
   # parent and overlap in time; name the event after its round-robin series.
@@ -49,19 +60,71 @@ build_events <- function(d, md, M_team, M_mixed, today = Sys.Date(), keep_days =
     eg <- g[key == k, ]
     if (max(eg$date) < today - keep_days) next            # old event: skip
     if (!any(eg$match_id %in% lu_ok$match_id)) next        # no real line-ups (e.g. Olympics in this feed)
-    events[[length(events) + 1]] <- event_from_games(eg, lu_ok, M_team, "team",
+    eg$match_id <- as.character(eg$match_id)
+    events[[length(events) + 1]] <- event_from_games(eg, gsoc_lu, M_team, "team",
       division = sub(" Tier ", " · Tier ", eg$group[1]), today = today)
   }
 
+  # ---------------- World Curling 4-player: one event per competition x division
+  if (!is.null(wt$games)) {
+    proj <- project_team_lineups(fits, gl)
+    wkey <- paste(wt$games$event, wt$games$group, sep = " | ")
+    for (k in unique(wkey)) {
+      eg <- wt$games[wkey == k, ]
+      if (max(eg$date, na.rm = TRUE) < today - keep_days) next
+      events[[length(events) + 1]] <- event_from_games(eg, wcf_lu, M_team, "team",
+        division = eg$group[1], today = today, projected = proj)
+    }
+  }
+
   # ---------------- Mixed doubles (World Curling): one event per competition
-  mg <- md$games
+  mg <- wm$games
+  proj_md <- project_md_lineups(wm, wcf_lu)
   for (ev in unique(mg$event)) {
     eg <- mg[mg$event == ev, ]
     if (max(eg$date, na.rm = TRUE) < today - keep_days) next
-    events[[length(events) + 1]] <- event_from_games(eg, NULL, M_mixed, "mixed",
-      division = "Mixed Doubles", today = today)
+    events[[length(events) + 1]] <- event_from_games(eg, wcf_lu, M_mixed, "mixed",
+      division = "Mixed Doubles", today = today, projected = proj_md)
   }
   Filter(Negate(is.null), events)
+}
+
+# Projected 4-player line-ups for World Curling events: "event|pool|NOC" -> player
+# IDs of the Grand Slam team whose name matches the event's listed skip.
+project_team_lineups <- function(fits, gl) {
+  out <- list()
+  gg <- fits$team$gsoc_games
+  for (i in seq_len(nrow(WCF_TEAM))) {
+    sk <- wcf_skips(WCF_TEAM$comp[i], WCF_TEAM$event[i], WCF_TEAM$season[i])
+    if (is.null(sk)) next
+    ev <- WCF_TEAM$name[i]; pool <- WCF_TEAM$pool[i]
+    tn <- unique(c(gg$team_a[gg$pool == pool], gg$team_b[gg$pool == pool]))
+    tkey <- norm_name(sub("^[A-Z][.] ", "", tn))     # "Y. Schwaller" -> SCHWALLER
+    for (j in seq_len(nrow(sk))) {
+      hit <- tn[tkey == norm_name(wcf_surname(sk$skip[j]))]
+      if (!length(hit)) next
+      gx <- gg[gg$team_a %in% hit | gg$team_b %in% hit, ]
+      gx <- gx[order(gx$date, decreasing = TRUE), ][1, ]
+      side <- if (gx$team_a %in% hit) "a" else "b"
+      out[[paste(ev, pool, sk$noc[j], sep = "|")]] <-
+        as.character(gl$player_id[gl$match_id == gx$match_id & gl$side == side])
+    }
+  }
+  out
+}
+
+# Projected mixed doubles pairs: NOC -> most recent confirmed pair (any event)
+project_md_lineups <- function(wm, wcf_lu) {
+  g <- wm$games[order(wm$games$date, decreasing = TRUE), ]
+  g <- g[g$match_id %in% wcf_lu$match_id, ]
+  out <- list()
+  for (i in seq_len(nrow(g))) for (side in c("a", "b")) {
+    noc <- if (side == "a") g$team_a_id[i] else g$team_b_id[i]
+    if (!is.null(out[[noc]])) next
+    p <- wcf_lu$player_id[wcf_lu$match_id == g$match_id[i] & wcf_lu$side == side]
+    if (length(p) == 2) out[[noc]] <- as.character(p)
+  }
+  out
 }
 
 merge_split_events <- function(g) {
@@ -82,7 +145,7 @@ merge_split_events <- function(g) {
   ev
 }
 
-event_from_games <- function(eg, lineups, M, fmt_key, division, today) {
+event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected = NULL) {
   eg <- eg[order(eg$date, eg$match_id), ]
   eg$code <- STAGE_MAP(eg$stage)
   is_tbd <- function(x) grepl("^TBD|: TBD|^Winner|^Loser", x)
@@ -93,16 +156,31 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today) {
   team_ids <- unique(c(rr$team_a_id, rr$team_b_id))
   name_of <- setNames(c(rr$team_a, rr$team_b), c(rr$team_a_id, rr$team_b_id))
 
-  # Line-up for each team: from the latest game in this event that has one
+  # Line-up for each team: its latest confirmed line-up in this event, else projected
+  lu_ev <- lineups[lineups$match_id %in% eg$match_id, ]
+  side_of <- function(gid, tid) if (eg$team_a_id[match(gid, eg$match_id)] == tid) "a" else "b"
   lineup_of <- function(tid) {
-    if (is.null(lineups)) return(integer(0))
     gid <- eg$match_id[eg$team_a_id == tid | eg$team_b_id == tid]
-    lu <- lineups[lineups$match_id %in% gid & lineups$team_id == tid, ]
-    if (!nrow(lu)) return(integer(0))
-    last <- max(lu$match_id); lu$player_id[lu$match_id == last]
+    gid <- rev(gid[order(eg$date[match(gid, eg$match_id)])])
+    for (x in gid) {
+      p <- lu_ev$player_id[lu_ev$match_id == x & lu_ev$side == side_of(x, tid)]
+      if (length(p)) return(list(ids = as.character(p), projected = FALSE))
+    }
+    pk <- if (fmt_key == "mixed") tid else paste(eg$event[1], tolower(eg$group[1]), tid, sep = "|")
+    p <- projected[[pk]]
+    if (length(p)) return(list(ids = as.character(p), projected = TRUE))
+    list(ids = character(0), projected = FALSE)
   }
-  rating_of <- function(tid, lu) {
-    if (fmt_key == "mixed") { r <- M$ratings[tid]; return(if (is.na(r)) INIT_RATING else unname(r)) }
+  # Team rating = mean of the line-up. Mixed doubles players with no doubles
+  # games use their 4-player rating (the seed). No line-up known at all: a
+  # below-average default (teams we know nothing about are mostly weaker).
+  rating_of <- function(lu) {
+    if (!length(lu)) return(INIT_RATING - 100)
+    if (fmt_key == "mixed") {
+      r <- M$ratings[lu]; s <- M$seed[lu]
+      r[is.na(r)] <- s[is.na(r)]; r[is.na(r)] <- INIT_RATING
+      return(mean(r))
+    }
     team_rating(lu, M$ratings)
   }
 
@@ -127,18 +205,22 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today) {
   teams <- lapply(team_ids, function(tid) {
     lu <- lineup_of(tid)
     list(id = as.character(tid), name = unname(name_of[as.character(tid)]),
-         rating = round(rating_of(tid, lu), 1), lineup = lu,
+         rating = round(rating_of(lu$ids), 1), lineup = lu$ids, projected = lu$projected,
          group = unname(pool_of[as.character(tid)]))
   })
+  team_by_id <- setNames(teams, vapply(teams, function(t) t$id, ""))
 
   games <- lapply(seq_len(nrow(eg)), function(i) {
     x <- eg[i, ]
     tbd <- is_tbd(x$team_a) || is_tbd(x$team_b)
     done <- isTRUE(x$completed) && !is.na(x$score_a) && !is.na(x$score_b)
-    lu_a <- lu_b <- integer(0)
-    if (!is.null(lineups) && !tbd) {
-      lu <- lineups[lineups$match_id == x$match_id, ]
-      lu_a <- lu$player_id[lu$side == "a"]; lu_b <- lu$player_id[lu$side == "b"]
+    lu_a <- lu_b <- character(0)
+    if (!tbd) {
+      lu <- lu_ev[lu_ev$match_id == x$match_id, ]
+      lu_a <- as.character(lu$player_id[lu$side == "a"]); lu_b <- as.character(lu$player_id[lu$side == "b"])
+      # No line-up for this game yet: use the team's event line-up
+      if (!length(lu_a)) lu_a <- team_by_id[[as.character(x$team_a_id)]]$lineup %||% character(0)
+      if (!length(lu_b)) lu_b <- team_by_id[[as.character(x$team_b_id)]]$lineup %||% character(0)
     }
     list(id = as.character(x$match_id), date = format(x$date), time = x$time %||% "",
          stage = x$stage, code = x$code, draw = x$draw %||% "", sheet = x$sheet %||% "",

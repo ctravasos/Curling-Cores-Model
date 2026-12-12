@@ -52,7 +52,8 @@ function route() {
 
 // Rating for a side: game line-up if we have it, else the event/team rating
 function sideRating(side, M, ev) {
-  if (side.lineup && side.lineup.length) return E.teamRating(side.lineup, DATA.players, M.init_rating);
+  const key = M.blank_keeps === false ? "rating_md" : "rating";
+  if (side.lineup && side.lineup.length) return E.teamRating(side.lineup, DATA.players, M.init_rating, key);
   const et = ev && ev.teams.find((t) => t.id === String(side.id));
   if (et) return et.rating;
   const t = TEAM[side.id];
@@ -60,6 +61,11 @@ function sideRating(side, M, ev) {
 }
 
 const eventById = (id) => DATA.events.find((e) => e.id === id);
+const hasLineup = (side) => side && side.lineup && side.lineup.length > 0;
+// Outrights need a rating for every team: hold them back while over a quarter of
+// the field has no confirmed or projected line-up.
+const missingLineups = (ev) => ev.teams.filter((t) => !t.lineup || !t.lineup.length).length;
+const outrightsReady = (ev) => missingLineups(ev) <= ev.teams.length / 4;
 
 // ---------------------------------------------------------------- Tournaments list
 function viewEvents() {
@@ -75,13 +81,15 @@ function viewEvents() {
         <span class="pool-tag">${esc(e.division)}</span></div>
       <div class="event-name">${esc(e.name)}</div>
       <div class="muted">${fmtRange(e.start, e.end)} · ${e.teams.length} teams · ${e.status === "final" ? e.games.length + " games" : n + " games to play"}</div>
-      ${fav ? `<div class="event-fav">${e.status === "final" ? "Winner" : "Favourite"}: <b>${esc(fav.name)}</b>${fav.p != null ? ` <span class="muted">${pctOut(fav.p)} · ${oddsOut(fav.p)}</span>` : ""}</div>` : ""}
+      ${fav ? `<div class="event-fav">${e.status === "final" ? "Winner" : "Favourite"}: <b>${esc(fav.name)}</b>${fav.p != null ? ` <span class="muted">${pctOut(fav.p)} · ${oddsOut(fav.p)}</span>` : ""}</div>`
+        : e.status === "final" && !hasPlayoffs(e) ? `<div class="event-fav">Round robin only: playoff results aren't in the feed</div>`
+        : !outrightsReady(e) ? `<div class="event-fav">Outrights once line-ups are published</div>` : ""}
     </a>`;
   };
   const sec = (title, list) => list.length ? `<h2>${title}</h2><div class="event-grid">${list.map(card).join("")}</div>` : "";
   app.innerHTML = `<h1>Tournaments</h1>
-    <p class="hint">Pick a tournament for outright odds to win it and fair prices on every game. Grand Slam of Curling events
-    (men's and women's) and World Curling mixed doubles.</p>
+    <p class="hint">Pick a tournament for outright odds to win it and fair prices on every game: Grand Slam of Curling events
+    and World Curling championships (men's, women's and mixed doubles). Every team is rated from its players.</p>
     ${sec("Live", evs.filter((e) => e.status === "live"))}
     ${sec("Upcoming", evs.filter((e) => e.status === "upcoming"))}
     ${sec("Recent", evs.filter((e) => e.status === "final"))}`;
@@ -98,12 +106,14 @@ function outrights(ev) {
   }
   return OUTRIGHT_CACHE[ev.id];
 }
+const hasPlayoffs = (ev) => ev.games.some((g) => ["qf", "sf", "f"].includes(g.code));
 function champion(ev) {
   const f = ev.games.find((g) => g.code === "f" && g.done && g.winner);
   return f ? ev.teams.find((t) => t.id === f.winner) : null;
 }
 function favourite(ev) {
   if (ev.status === "final") { const c = champion(ev); return c ? { name: c.name, p: null } : null; }
+  if (!outrightsReady(ev)) return null;
   const o = outrights(ev);
   const best = ev.teams.reduce((b, t) => (!b || o[t.id].win > o[b.id].win ? t : b), null);
   return best ? { name: best.name, p: o[best.id].win } : null;
@@ -120,6 +130,12 @@ function viewEvent(q) {
   let outHtml;
   if (champ) {
     outHtml = `<div class="state-banner">Champion: ${esc(champ.name)}</div>`;
+  } else if (ev.status === "final") {
+    outHtml = `<div class="state-banner">Round robin complete. ${hasPlayoffs(ev) ? "" : "Playoff results aren't in the World Curling live feed for this event."}</div>`;
+  } else if (!outrightsReady(ev)) {
+    outHtml = `<div class="warn-banner">Outrights will appear once line-ups are known: ${missingLineups(ev)} of
+      ${ev.teams.length} teams don't have a confirmed or projected line-up yet, and ratings are individual. World Curling
+      usually publishes line-ups shortly before the event; the site picks them up automatically.</div>`;
   } else {
     const o = outrights(ev);
     const rec = standings(ev);
@@ -139,7 +155,12 @@ function viewEvent(q) {
       </tr>`;
     }).join("");
     const f = ev.format;
-    outHtml = `<div class="to-card outright-card">
+    const nNo = ev.teams.filter((t) => !t.lineup || !t.lineup.length).length;
+    const nProj = ev.teams.filter((t) => t.projected).length;
+    const warn = nNo ? `<div class="warn-banner soft">${nNo} of ${ev.teams.length} teams have no line-up yet and are rated at a
+      below-average default.</div>`
+      : nProj ? `<div class="warn-banner soft">${nProj} of ${ev.teams.length} line-ups are projected, not yet confirmed for this event.</div>` : "";
+    outHtml = warn + `<div class="to-card outright-card">
       <div class="to-card-head"><span class="to-label">Outrights: to win the ${esc(ev.division)} event</span>
         <span class="to-sub">${N_SIMS.toLocaleString()} simulations · top ${f.qualify} make the playoffs${f.byes ? `, top ${f.byes} bye to the semis` : ""}</span></div>
       <div class="table-wrap"><table class="stat-table sortable" id="ot">
@@ -195,6 +216,12 @@ function gameCard(ev, g, M) {
     const [sa, sb] = g.score || [0, 0];
     return `<a class="game-card done" href="${href}"><div class="game-status">${meta} · <b>Final</b></div>
       ${resultRow(g.a.name, ra, sa, sa > sb)}${resultRow(g.b.name, rb, sb, sb > sa)}</a>`;
+  }
+  if (!hasLineup(g.a) || !hasLineup(g.b)) {
+    return `<a class="game-card" href="${href}"><div class="game-status">${meta}</div>
+      <div class="game-team"><span class="full">${esc(g.a.name)}</span><span class="muted ml">${hasLineup(g.a) ? ra.toFixed(0) : "line-up TBC"}</span></div>
+      <div class="game-team"><span class="full">${esc(g.b.name)}</span><span class="muted ml">${hasLineup(g.b) ? rb.toFixed(0) : "line-up TBC"}</span></div>
+      <div class="game-foot"><span>Priced once both line-ups are known</span></div></a>`;
   }
   const hammer = g.hammer_a === true ? "a" : g.hammer_a === false ? "b" : null;
   const pr = E.priceGame(M, { a: ra, b: rb }, { end: 1, a: 0, b: 0, hammer });
@@ -387,12 +414,17 @@ function renderPricing(ctx) {
 const hammerDot = (on) => `<span class="hdot ${on ? "on" : ""}" title="${on ? "Hammer in the 1st end" : ""}"></span>`;
 
 function lineupCard(side, rating, pool) {
-  const pos = { SKIP: 0, FOURTH: 1, THIRD: 2, SECOND: 3, LEAD: 4 };
+  const pos = { SKIP: 0, FOURTH: 1, THIRD: 2, SECOND: 3, LEAD: 4, FEMALE: 5, MALE: 6 };
+  const md = pool === "mixed";
   const ps = (side.lineup || []).map((id) => ({ id, ...(DATA.players[String(id)] || { name: "Unknown", rating: 1500, position: "" }) }))
     .sort((x, y) => (pos[x.position] ?? 9) - (pos[y.position] ?? 9));
+  const r = (p) => (md ? (p.rating_md ?? p.rating) : p.rating);
+  const sub = (p) => md ? `${p.games_md || 0} MD games${p.games ? ` · 4-player ${p.rating.toFixed(0)}` : ""}` : `${p.games || 0} games`;
   const body = ps.length ? `<table class="mini"><tbody>${ps.map((p) =>
-      `<tr><td class="name">${esc(p.name)}</td><td class="muted">${esc((p.position || "").toLowerCase())}</td><td class="num">${p.rating.toFixed(0)}</td></tr>`).join("")}
-    </tbody></table>` : `<p class="muted">${pool === "mixed" ? "Mixed doubles pair, rated as a team by country." : "Line-up not available."}</p>`;
+      `<tr><td class="name">${esc(p.name)}<span class="block muted">${esc(sub(p))}</span></td>
+        <td class="muted">${esc((p.position || "").toLowerCase())}</td><td class="num">${r(p).toFixed(0)}</td></tr>`).join("")}
+    </tbody></table>${side.projected ? `<p class="muted proj-note">Projected line-up (not yet confirmed for this event).</p>` : ""}`
+    : `<p class="muted">Line-up not confirmed yet: rated at a below-average default until it's published.</p>`;
   return `<div class="to-card lineup-card">
     <div class="to-card-head"><span class="to-label">${esc(side.name)}</span><span class="rating-big">${rating.toFixed(0)}</span></div>${body}</div>`;
 }
@@ -450,12 +482,12 @@ function viewRatings(q) {
     <td><a href="#/price?pool=${pool}&a=${encodeURIComponent(t.id)}">${esc(t.name)}</a></td>
     <td class="num" data-v="${t.rating}"><b>${t.rating.toFixed(0)}</b></td>
     <td class="num" data-v="${t.w / Math.max(1, t.w + t.l)}">${t.w}–${t.l}</td>
-    ${isMixed ? "" : `<td class="lineup-cell">${(t.lineup || []).map((id) => esc((DATA.players[id] || {}).name || "")).join(", ")}</td>`}
+    <td class="lineup-cell">${(t.lineup || []).map((id) => esc((DATA.players[id] || {}).name || "")).join(", ")}</td>
     <td class="num muted">${esc(t.last_game)}</td></tr>`).join("");
   app.innerHTML = `
     <h1>Ratings</h1>
     <p class="hint">${isMixed
-      ? "Mixed doubles Elo by country pair, from World Curling mixed doubles events. The feed has no athlete names, so a country's pair is rated as one team."
+      ? "Mixed doubles pairs. Each player has their own doubles Elo, seeded from their 4-player rating; a pair's rating is the average of the two."
       : "Player-level Elo. A team's rating is the average of its latest four players, so line-up changes carry over. 1500 = new player."}
       Record is the last 365 days.</p>
     <div class="filters"><div class="pill-group" id="pool">
@@ -463,7 +495,7 @@ function viewRatings(q) {
       <input class="filter-input" id="filt" placeholder="Filter teams or players…"></div>
     <div class="table-wrap"><table class="stat-table sortable" id="rt">
       <thead><tr><th data-sort="num">#</th><th data-sort="str">Team</th><th data-sort="num">Rating</th><th data-sort="num">Record (1y)</th>
-        ${isMixed ? "" : "<th>Line-up</th>"}<th data-sort="str">Last game</th></tr></thead>
+        <th>${isMixed ? "Pair" : "Line-up"}</th><th data-sort="str">Last game</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   app.querySelectorAll("#pool .pill").forEach((b) => b.addEventListener("click", () => { location.hash = `#/ratings?pool=${b.dataset.pool}`; }));
   app.querySelector("#filt").addEventListener("input", (e) => {
@@ -494,11 +526,16 @@ function viewAbout() {
   Built from game results only: no sportsbook lines go in. 4-player: ${T.n_games.toLocaleString()} Grand Slam games through
   <b>${esc(T.data_through)}</b>. Mixed doubles: ${X.n_games.toLocaleString()} World Curling games through <b>${esc(X.data_through)}</b>.</p>
 
-  <h2>1. Ratings</h2>
-  <p>4-player: every player has an Elo rating, and a team's strength is the average of the four players in its line-up, so a
-  substitute or a roster change moves the team rating automatically. Mixed doubles: the feed has no athlete names, so each
-  country's pair is rated as one team. Updates scale with the margin of victory, and the expected result accounts for who had
-  hammer in the first end, so winning the coin toss isn't credited as skill. All games count the same.</p>
+  <h2>1. Ratings are individual</h2>
+  <p>Every player has their own Elo, and a team is the average of the players in its confirmed line-up: club teams at the
+  Slams, countries at World Curling events, and mixed doubles pairs alike. Players are linked across sources by name, so a
+  player's rating follows them from the Slams to the Worlds. A substitute or a new national line-up moves the team rating
+  automatically. Mixed doubles is its own rating pool (a different game), with each player's starting doubles rating seeded
+  from their 4-player rating. Careers are long, so all history counts, but ratings drift part of the way back to average each
+  off-season, so recent results matter more. Updates scale with the margin of victory, and the expected result accounts for
+  who had hammer in the first end. All games count the same.</p>
+  <p>Before a World Curling event publishes its line-ups, teams are projected: 4-player from the Grand Slam team of the
+  listed skip, mixed doubles from the country's most recent pair. Teams with no known line-up get a below-average default.</p>
 
   <h2>2. Scoring an end</h2>
   <p>For any rating gap, a fitted model gives the chance of every end result from the hammer team's side (steal 3+ … score 4+;
@@ -527,7 +564,10 @@ function viewAbout() {
   <ul>
     <li>4-player data is Grand Slam of Curling only, from October 2024. Olympics / Worlds / national championships aren't in
       the ratings yet.</li>
-    <li>Mixed doubles is rated by country from two seasons of World Curling events; the power play isn't modelled separately.</li>
+    <li>Individual line-ups are available from the Grand Slams (Oct 2024 on) and from World Curling events this season.
+      Earlier World Curling events and the Olympics have no line-ups in the feeds yet, so they're not in the ratings; adding
+      the World Curling result books (back to ~2016) is next. Mixed doubles samples are small for now.</li>
+    <li>The mixed doubles power play isn't modelled separately.</li>
     <li>The end model uses the rating gap only, not the score or the end number, so pregame expected totals barely move between
       matchups. Totals respond to the game state once it's live.</li>
     <li>Outright tie-breaks are random; real events use head-to-head and draw-shot challenge.</li>

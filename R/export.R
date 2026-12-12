@@ -3,8 +3,9 @@
 # only holds the small fitted pieces, not prices:
 #   - per format (4-player "team", "mixed" doubles): end model coefficients,
 #     concession lookup table, hammer rule
-#   - player ratings + team list (4-player), country ratings (mixed doubles)
-#   - events: every recent / current / upcoming tournament with its games and format
+#   - players: every person's 4-player and mixed doubles Elo
+#   - teams: 4-player club teams (latest line-up) and mixed doubles pairs
+#   - events: every recent / current / upcoming tournament, games, format, line-ups
 
 library(jsonlite)
 
@@ -13,7 +14,6 @@ model_json <- function(M) {
   lv <- M$end_model$levels_all %||% END_LEVELS
   coef_list <- lapply(rownames(cf), function(l) unname(cf[l, c("(Intercept)", "edge100")]))
   names(coef_list) <- rownames(cf)
-  # Levels without coefficients: the multinom baseline (first level) gets 0.
   baseline <- setdiff(lv, rownames(cf))
   tab <- concede_table(M$concede_model)
   list(levels = lv, baseline = baseline[1], coef = coef_list,
@@ -25,9 +25,10 @@ model_json <- function(M) {
        data_through = format(max(M$games$date, na.rm = TRUE)))
 }
 
-# 4-player teams list (Ratings page + "Price a game" pickers)
+# 4-player club teams (Grand Slam team IDs), latest line-up each
 team_list <- function(M, today) {
-  g <- M$games[order(M$games$date, M$games$match_id), ]
+  g <- M$gsoc_games; lus <- M$gsoc_lineups
+  g <- g[order(g$date, g$match_id), ]
   long <- rbind(
     data.frame(match_id = g$match_id, date = g$date, pool = g$pool, side = "a",
                team_id = g$team_a_id, team = g$team_a, won = g$score_a > g$score_b),
@@ -38,7 +39,7 @@ team_list <- function(M, today) {
 
   # Teams get a new ID when they rebrand (e.g. Tabata -> Nihira). Drop a team
   # if a team that played more recently shares 3+ of its players.
-  lu_of <- function(t) M$lineups$player_id[M$lineups$match_id == t$match_id & M$lineups$side == t$side]
+  lu_of <- function(t) as.character(lus$player_id[lus$match_id == t$match_id & lus$side == t$side])
   last <- last[order(last$date, last$match_id, decreasing = TRUE), ]
   keep <- logical(nrow(last)); seen <- list()
   for (i in seq_len(nrow(last))) {
@@ -59,41 +60,58 @@ team_list <- function(M, today) {
   })
 }
 
-# Mixed doubles: one entry per country pair
-mixed_list <- function(Mm, today) {
-  g <- Mm$games
-  ids <- names(Mm$ratings)
-  yr <- g[g$date >= today - 365, ]
-  lapply(ids, function(id) {
-    w <- sum((yr$team_a_id == id & yr$score_a > yr$score_b) | (yr$team_b_id == id & yr$score_b > yr$score_a))
-    n <- sum(yr$team_a_id == id | yr$team_b_id == id)
-    last <- max(g$date[g$team_a_id == id | g$team_b_id == id])
-    list(id = id, name = unname(Mm$names[id]), pool = "mixed",
-         rating = round(unname(Mm$ratings[id]), 1), lineup = list(),
-         w = w, l = n - w, last_game = format(last))
+# Mixed doubles pairs: one entry per distinct (country, pair), latest first.
+# Named "Country (Surname / Surname)".
+mixed_list <- function(Mm, reg, today) {
+  g <- Mm$games; lu <- Mm$lineups
+  if (is.null(g) || !nrow(g)) return(list())
+  surname <- function(id) { n <- reg$names[id]; ifelse(is.na(n), id, sub(".* ", "", n)) }
+  rows <- list()
+  for (side in c("a", "b")) {
+    x <- lu[lu$side == side, ]
+    pairs <- tapply(x$player_id, x$match_id, function(p) paste(sort(p), collapse = "+"))
+    gi <- match(names(pairs), g$match_id)
+    rows[[side]] <- data.frame(match_id = names(pairs), pair = unname(pairs),
+      noc = if (side == "a") g$team_a_id[gi] else g$team_b_id[gi],
+      country = if (side == "a") g$team_a[gi] else g$team_b[gi],
+      date = g$date[gi],
+      won = if (side == "a") g$score_a[gi] > g$score_b[gi] else g$score_b[gi] > g$score_a[gi])
+  }
+  long <- do.call(rbind, rows); long <- long[order(long$date, decreasing = TRUE), ]
+  uniq <- long[!duplicated(long$pair), ]
+  lapply(seq_len(nrow(uniq)), function(i) {
+    u <- uniq[i, ]; ids <- strsplit(u$pair, "+", fixed = TRUE)[[1]]
+    rec <- long[long$pair == u$pair & long$date >= today - 365, ]
+    list(id = paste0("md:", u$pair), name = sprintf("%s (%s)", u$country, paste(surname(ids), collapse = " / ")),
+         country = u$country, noc = u$noc, pool = "mixed",
+         rating = round(team_rating(ids, Mm$ratings, init = INIT_RATING), 1),
+         lineup = ids, w = sum(rec$won), l = sum(!rec$won), last_game = format(u$date))
   })
 }
 
-export_site_data <- function(M, Mm, d, md, path = "site/data/model.json", today = Sys.Date()) {
+export_site_data <- function(fits, d, wt, wm, path = "site/data/model.json", today = Sys.Date()) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  M <- fits$team; Mm <- fits$mixed; reg <- fits$registry
 
-  events <- build_events(d, md, M, Mm, today = today)
+  events <- build_events(d, wt, wm, fits, today = today)
+  teams <- c(team_list(M, today), mixed_list(Mm, reg, today))
 
-  # Players referenced anywhere (team line-ups + event line-ups)
-  teams <- c(team_list(M, today), mixed_list(Mm, today))
+  # Players referenced anywhere: both ratings per person
   ids <- unique(c(unlist(lapply(teams, `[[`, "lineup")),
-                  unlist(lapply(events, function(e) lapply(e$teams, `[[`, "lineup")))))
-  all_lu <- d$lineups[, c("player_id", "player", "position")]
-  all_lu <- all_lu[!duplicated(all_lu$player_id, fromLast = TRUE), ]
+                  unlist(lapply(events, function(e) lapply(e$teams, `[[`, "lineup"))),
+                  unlist(lapply(events, function(e) lapply(e$games, function(g) c(g$a$lineup, g$b$lineup))))))
+  ids <- as.character(ids[!is.na(ids)])
+  pos <- c(setNames(as.character(d$lineups$position), as.character(d$lineups$player_id)),
+           setNames(fits$wcf_lineups$position, fits$wcf_lineups$player_id))
+  pos <- pos[!duplicated(names(pos), fromLast = TRUE)]
+  rt <- function(r, id) { v <- r[id]; if (is.na(v)) NULL else round(unname(v), 1) }
   players <- lapply(ids, function(id) {
-    r <- M$ratings[as.character(id)]
-    ng <- M$n_games[as.character(id)]
-    list(name = all_lu$player[all_lu$player_id == id][1],
-         position = all_lu$position[all_lu$player_id == id][1],
-         rating = round(if (is.na(r)) INIT_RATING else r, 1),
-         games = unname(if (is.na(ng)) 0L else ng))
+    list(name = unname(reg$names[id] %||% id) , position = unname(pos[id]),
+         rating = round(team_rating(id, M$ratings), 1),          # 4-player (1500 if unrated)
+         rating_md = round(team_rating(id, Mm$ratings, init = team_rating(id, M$ratings)), 1),
+         games = unname(M$n_games[id] %||% 0L), games_md = unname(Mm$n_games[id] %||% 0L))
   })
-  names(players) <- as.character(ids)
+  names(players) <- ids
 
   out <- list(
     updated = format(Sys.time(), "%Y-%m-%d %H:%M %Z"),

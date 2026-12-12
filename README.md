@@ -18,8 +18,10 @@ automatically several times a day.
 
 ## How it works
 
-1. **Player Elo.** A team's rating is the average of the four players in its line-up, so substitutes and roster
-   changes carry over. Every player on a side gets the same update, scaled by margin of victory; first-end hammer is
+1. **Individual Elo everywhere.** Every player has their own rating; a team (club team, country, mixed doubles pair) is
+   the average of its confirmed line-up. Players are linked across the Grand Slam and World Curling feeds by name, so a
+   rating follows a player from the Slams to the Worlds. Mixed doubles is a separate pool seeded from each player's
+   4-player rating. All history counts, with ratings drifting part-way back to average each off-season. Every player on a side gets the same update, scaled by margin of victory; first-end hammer is
    in the expected score so the coin toss isn't credited as skill. All games count equally.
 2. **End model.** Multinomial logit for the end result from the hammer team's side (steal 3+ … score 4+) given the
    rating gap.
@@ -47,6 +49,7 @@ live-scoring API for mixed doubles (World Championships and qualifiers, 2025-26 
 |---|---|
 | [`R/gsoc.R`](R/gsoc.R) | Grand Slam: downloads and parses games; infers concessions and hammer by end |
 | [`R/wcf.R`](R/wcf.R) | World Curling mixed doubles: downloads sessions and schedules, parses games |
+| [`R/players.R`](R/players.R) | player registry: links World Curling names to Grand Slam player IDs |
 | [`R/events.R`](R/events.R) | groups games into tournaments and reads each event's playoff format |
 | [`R/ratings.R`](R/ratings.R) | player Elo |
 | [`R/models.R`](R/models.R) | end model and concession model |

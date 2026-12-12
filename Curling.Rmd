@@ -6,7 +6,7 @@ output: html_document
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 # The functions live in R/. This notebook just runs the steps in order.
-for (f in c("gsoc", "wcf", "engine", "ratings", "models", "fit", "predict")) source(file.path("R", paste0(f, ".R")))
+for (f in c("gsoc", "wcf", "players", "engine", "ratings", "models", "fit", "predict")) source(file.path("R", paste0(f, ".R")))
 
 # Set to TRUE to download new games before fitting (slow the first time,
 # fast after that because already-downloaded games are skipped).
@@ -111,17 +111,24 @@ c(observed_mean_total = mean(g8$score_a + g8$score_b),
 
 ## 4b. Mixed doubles
 
-World Curling mixed doubles, rated by country pair. A blank passes hammer in doubles.
+Individual Elo across every source: Grand Slam + World Curling 4-player, and a
+separate mixed doubles pool seeded from each player's 4-player rating. A blank
+passes hammer in doubles.
 
 ```{r mixed}
-md <- wcf_parse_all()
-Mm <- fit_mixed(md)
+d   <- gsoc_parse_all()
+wt  <- wcf_parse_all(WCF_TEAM); wm <- wcf_parse_all(WCF_MIXED); wlu <- wcf_read_lineups()
+fits <- fit_everything(cl, d, wt, wm, wlu)
+Mm <- fits$mixed
+c(players_matched_across_sources = fits$registry$matched,
+  md_games_rated = nrow(Mm$games), md_games_with_linescore = Mm$n_linescore_games)
 evenm <- make_end_dist(Mm$end_model, 0); concm <- make_concede_fn(Mm$concede_model)
 round(evenm(1, 0), 3)       # end results, hammer team's view (0 = blank: rare in doubles)
 c(hammer_at_start_wins = win_a(simulate_final(8, list(end = 1, a = 0, b = 0, hammer_a = TRUE),
-                                              evenm, evenm, concm, blank_keeps = FALSE)),
-  observed_mean_total = mean(Mm$games$score_a + Mm$games$score_b))
-head(sort(round(Mm$ratings), decreasing = TRUE), 12)
+                                              evenm, evenm, concm, blank_keeps = FALSE)))
+# Top mixed doubles players (individual doubles Elo)
+top <- head(sort(Mm$ratings, decreasing = TRUE), 12)
+data.frame(player = fits$registry$names[names(top)], rating = round(top))
 ```
 
 ## 5. Current top teams

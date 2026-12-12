@@ -189,3 +189,10 @@ a.game-card.done { opacity: .85; }
 .game-team .score { margin-left: auto; font-size: 22px; font-weight: 800; }
 .game-team.won { background: linear-gradient(90deg, color-mix(in srgb, var(--a) 40%, var(--surface-2)), var(--surface-2)); }
 .md-note { margin-top: 10px; text-align: center; max-width: 220px; }
+
+.lineup-card .block { display: block; font-size: var(--fs-xs); font-weight: 400; }
+.proj-note { margin: 8px 0 0; font-size: var(--fs-xs); }
+
+.warn-banner { margin: 0 0 12px; padding: 10px 14px; border-radius: var(--radius); background: #4a3412; color: #ffd98a;
+  font-size: var(--fs-sm); border: 1px solid #6b4a17; }
+.warn-banner.soft { background: var(--surface-2); color: var(--text-secondary); border-color: var(--border); }

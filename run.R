@@ -1,13 +1,13 @@
 # Curling Model: build and preview the website.
 #
-#   Rscript run.R update     download new / unfinished Grand Slam games
+#   Rscript run.R update     download new / unfinished games (Grand Slam + World Curling)
 #   Rscript run.R build      fit the model and write the static site into site/
 #   Rscript run.R serve      preview site/ at http://localhost:8000
 #   Rscript run.R all        update + build
 #
 # Also works inside RStudio: source("run.R") then call update(), build(), serve().
 
-for (f in c("gsoc", "wcf", "engine", "ratings", "models", "fit", "events", "export")) source(file.path("R", paste0(f, ".R")))
+for (f in c("gsoc", "wcf", "players", "engine", "ratings", "models", "fit", "events", "export")) source(file.path("R", paste0(f, ".R")))
 
 SITE_DIR <- "site"
 WEB_DIR  <- "web"
@@ -18,7 +18,7 @@ update <- function() {
     gsoc_download_range(1:1900)
   }
   gsoc_update()
-  message("World Curling (mixed doubles) ...")
+  message("World Curling (mixed doubles + 4-player) ...")
   wcf_update()
 }
 
@@ -26,20 +26,22 @@ build <- function() {
   message("Parsing ...")
   d  <- gsoc_parse_all()
   cl <- gsoc_clean(d)
-  message("Fitting on ", nrow(cl$games), " games ...")
-  M  <- fit_all(cl)
-  md <- wcf_parse_all()
-  message("Fitting mixed doubles on ", sum(md$games$completed), " games ...")
-  Mm <- fit_mixed(md)
+  wt  <- wcf_parse_all(WCF_TEAM)      # World Curling 4-player
+  wm  <- wcf_parse_all(WCF_MIXED)     # World Curling mixed doubles
+  wlu <- wcf_read_lineups()
+  message("Fitting individual Elo: ", nrow(cl$games), " Grand Slam + ",
+          sum(wt$games$completed), " World Curling 4-player + ", sum(wm$games$completed), " mixed doubles games ...")
+  fits <- fit_everything(cl, d, wt, wm, wlu)
+  message("  ", fits$registry$matched, " World Curling players matched to Grand Slam players")
   dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
-  saveRDS(M, "data/processed/model.rds")
-  saveRDS(Mm, "data/processed/model_mixed.rds")
+  saveRDS(fits$team, "data/processed/model.rds")
+  saveRDS(fits$mixed, "data/processed/model_mixed.rds")
 
   # Copy web/ -> site/, then write the data file
   unlink(SITE_DIR, recursive = TRUE)
   dir.create(SITE_DIR)
   file.copy(list.files(WEB_DIR, full.names = TRUE), SITE_DIR, recursive = TRUE)
-  export_site_data(M, Mm, d, md, file.path(SITE_DIR, "data", "model.json"))
+  export_site_data(fits, d, wt, wm, file.path(SITE_DIR, "data", "model.json"))
   # Cache-busting build ID in the HTML so browsers pick up new JS/CSS
   build_id <- format(Sys.time(), "%Y%m%d%H%M")
   for (f in list.files(SITE_DIR, pattern = "\\.html$", recursive = TRUE, full.names = TRUE)) {

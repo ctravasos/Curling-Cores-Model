@@ -88,10 +88,12 @@
     return final;
   }
 
-  function teamRating(lineup, players, init) {
+  // Team rating = mean of the line-up's individual ratings. key = "rating" (4-player)
+  // or "rating_md" (mixed doubles).
+  function teamRating(lineup, players, init, key = "rating") {
     if (!lineup || !lineup.length) return init;
     let s = 0;
-    for (const id of lineup) { const p = players[String(id)]; s += p ? p.rating : init; }
+    for (const id of lineup) { const p = players[String(id)]; s += p ? (p[key] ?? p.rating) : init; }
     return s / lineup.length;
   }
 
