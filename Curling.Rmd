@@ -6,7 +6,7 @@ output: html_document
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 # The functions live in R/. This notebook just runs the steps in order.
-for (f in c("gsoc", "wcf", "players", "engine", "ratings", "models", "fit", "predict")) source(file.path("R", paste0(f, ".R")))
+for (f in c("gsoc", "wcf", "curlit", "players", "engine", "ratings", "models", "fit", "backtest", "predict")) source(file.path("R", paste0(f, ".R")))
 
 # Set to TRUE to download new games before fitting (slow the first time,
 # fast after that because already-downloaded games are skipped).
@@ -118,7 +118,8 @@ passes hammer in doubles.
 ```{r mixed}
 d   <- gsoc_parse_all()
 wt  <- wcf_parse_all(WCF_TEAM); wm <- wcf_parse_all(WCF_MIXED); wlu <- wcf_read_lineups()
-fits <- fit_everything(cl, d, wt, wm, wlu)
+cb <- curlit_parse_all()
+fits <- fit_everything(cl, d, wt, wm, wlu, cb)
 Mm <- fits$mixed
 c(players_matched_across_sources = fits$registry$matched,
   md_games_rated = nrow(Mm$games), md_games_with_linescore = Mm$n_linescore_games)
@@ -129,6 +130,23 @@ c(hammer_at_start_wins = win_a(simulate_final(8, list(end = 1, a = 0, b = 0, ham
 # Top mixed doubles players (individual doubles Elo)
 top <- head(sort(Mm$ratings, decreasing = TRUE), 12)
 data.frame(player = fits$registry$names[names(top)], rating = round(top))
+```
+
+## 4c. Backtest: are the win probabilities honest?
+
+Every game from 2018 on is predicted *before* it's played (ratings only use earlier games).
+Calibration: when the favourite is priced at X%, how often does it actually win?
+
+```{r backtest}
+warm <- as.Date("2018-02-01")
+bt4 <- backtest_elo(fits$team$games, fits$team$lineups, warm)
+btm <- backtest_elo(fits$mixed$games, fits$mixed$lineups, warm,
+                    blend = list(other = fits$team$ratings, w = MD_WEIGHT), by_pool = FALSE)
+rbind(four_player = score_preds(bt4$pred, bt4$y), mixed_doubles = score_preds(btm$pred, btm$y))
+calibration_table(bt4$pred, bt4$y)
+calibration_table(btm$pred, btm$y)
+# Engine calibration factor (rating gap scaling so engine win prob = Elo expectation)
+c(four_player = fits$team$end_model$edge_scale, mixed_doubles = fits$mixed$end_model$edge_scale)
 ```
 
 ## 5. Current top teams

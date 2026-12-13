@@ -8,7 +8,7 @@
   // End-result distribution from the hammer team's view for a rating edge.
   // Multinomial logit: P(level) ∝ exp(a + b * edge/100), baseline level has 0.
   function endDist(model, edge) {
-    const x = edge / 100;
+    const x = (edge * (model.edge_scale ?? 1)) / 100;   // calibration factor from R
     const levels = model.levels;
     const eta = levels.map((l) => (l === model.baseline ? 0 : model.coef[l][0] + model.coef[l][1] * x));
     const mx = Math.max(...eta);

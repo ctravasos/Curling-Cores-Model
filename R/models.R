@@ -39,11 +39,33 @@ fit_end_model <- function(end_data) {
 
 # Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
 make_end_dist <- function(model, edge) {
+  edge <- edge * (model$edge_scale %||% 1)          # calibration (see calibrate_edge_scale)
   p <- predict(model, newdata = data.frame(edge100 = edge / 100), type = "probs")
   lv <- model$levels_all %||% END_LEVELS
   p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
   p <- p / sum(p)
   function(k, diff_h) p
+}
+
+# Calibrate the engine to the Elo ratings. The backtest shows the Elo expected
+# score is well calibrated, but the end model's mapping from rating gap to end
+# results can make the engine's GAME win probability too timid (4-player) or too
+# confident (mixed doubles). Find the factor s so that, scaling the gap by s,
+# the engine's pregame win probability (hammer 50/50) matches elo_expect() over
+# a range of gaps.
+calibrate_edge_scale <- function(end_model, concede_model, blank_keeps, ends_total = 8L,
+                                 gaps = c(25, 50, 100, 150, 200, 300)) {
+  conc <- make_concede_fn(concede_model)
+  engine_p <- function(s, e) {
+    m <- end_model; m$edge_scale <- s
+    da <- make_end_dist(m, e); db <- make_end_dist(m, -e)
+    f <- 0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = TRUE), da, db, conc, blank_keeps = blank_keeps) +
+         0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = FALSE), da, db, conc, blank_keeps = blank_keeps)
+    sum(f[row(f) > col(f)])
+  }
+  target <- elo_expect(gaps, 0)
+  loss <- function(s) sum((vapply(gaps, function(e) engine_p(s, e), 0) - target)^2)
+  optimize(loss, c(0.2, 4))$minimum
 }
 
 # Concession training table: one row per (game, end k >= 2) where the score

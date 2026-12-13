@@ -18,7 +18,7 @@ model_json <- function(M) {
   names(coef_list) <- rownames(cf)
   baseline <- setdiff(lv, rownames(cf))
   tab <- concede_table(M$concede_model)
-  list(levels = lv, baseline = baseline[1], coef = coef_list,
+  list(levels = lv, baseline = baseline[1], coef = coef_list, edge_scale = M$end_model$edge_scale %||% 1,
        concede = list(min_end = M$concede_model$min_end,
                       min_deficit = M$concede_model$min_deficit,
                       tab = lapply(1:2, function(h) lapply(1:dim(tab)[2], function(l) round(tab[, l, h], 6)))),

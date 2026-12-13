@@ -124,6 +124,7 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   e8 <- cl$ends; e8$match_id <- as.character(e8$match_id)
   end_model_t <- fit_end_model(build_end_data(e8, g8, hist_t))
   concede_t <- fit_concede_model(build_concede_data(e8[e8$match_id %in% g8$match_id, ], g8))
+  end_model_t$edge_scale <- calibrate_edge_scale(end_model_t, concede_t, blank_keeps = TRUE)
 
   M <- list(ratings = ratings_t, n_games = n_t, history = hist_t,
             end_model = end_model_t, concede_model = concede_t,
@@ -160,6 +161,7 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   me <- wm$ends[wm$ends$match_id %in% mg$match_id, ]
   end_model_m <- fit_end_model(build_end_data(me, mg, hist_m, levels = END_LEVELS_MD))
   concede_m <- fit_concede_model(build_concede_data(me, mg, blank_keeps = FALSE))
+  end_model_m$edge_scale <- calibrate_edge_scale(end_model_m, concede_m, blank_keeps = FALSE)
 
   Mm <- list(ratings = elo_m$ratings, perf = perf, n_games = elo_m$n_games, history = elo_m$history,
              end_model = end_model_m, concede_model = concede_m,

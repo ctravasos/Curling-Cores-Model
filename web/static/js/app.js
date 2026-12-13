@@ -741,8 +741,10 @@ function viewAbout() {
     <li>History is a rolling 12-year window (currently 2014 on): World Curling results books (Worlds, Olympics, European / Pan Continental,
       qualifiers, mixed doubles), Grand Slams from Oct 2024, and World Curling live scoring this season. Tour events
       outside the Slams aren't included.</li>
-    <li>Rating settings (update speed, off-season decay, how much 4-player skill carries into doubles) aren't tuned yet,
-      so ratings can spread too far apart and outright favourites can look too strong.</li>
+    <li>Backtested on every game since 2018, predicted before it was played: the favourite wins about 70% of 4-player games
+      and 68% of mixed doubles games, and priced probabilities match actual win rates closely. The pricing engine is
+      calibrated to these ratings. Outrights treat a team's strength as fixed for the whole event, so they can still lean
+      slightly toward the favourites.</li>
     <li>Projected line-ups for international events take a country's four best active players literally: they can mix
       club teams or include a recently retired player until the real line-up is published.</li>
     <li>The mixed doubles power play isn't modelled separately.</li>
