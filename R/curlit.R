@@ -276,6 +276,15 @@ curlit_diagnostics <- function(cb, path, dir = CURLIT_DIR) {
                                  function(x) length(unique(x))) else integer(0)
   per_book <- lapply(books, function(b) list(book = b, size = file.size(fs[books == b]),
     games = unname(as.integer(g[b] %|NA|% 0L)), games_with_lineups = unname(as.integer(lu[b] %|NA|% 0L))))
+  # Books where games parse but line-ups don't (the GitHub / newer-poppler case):
+  # include the raw text around a few game pages
+  no_lu <- books[vapply(per_book, function(x) x$games > 0 && x$games_with_lineups == 0, logical(1))]
+  lu_samples <- lapply(head(no_lu, 2), function(b) {
+    x <- readLines(fs[books == b], warn = FALSE)
+    i <- grep("Game Results", x)
+    lapply(head(i, 2), function(k) x[k:min(length(x), k + 22)])
+  })
+  names(lu_samples) <- head(no_lu, 2)
   empty <- books[vapply(per_book, function(x) x$games == 0, logical(1))]
   samples <- lapply(head(empty, 3), function(b) {
     x <- readLines(fs[books == b], warn = FALSE, n = 4000)
@@ -285,7 +294,8 @@ curlit_diagnostics <- function(cb, path, dir = CURLIT_DIR) {
   })
   jsonlite::write_json(list(pdftotext = tryCatch(system2(Sys.which("pdftotext"), "-v", stdout = TRUE, stderr = TRUE)[1],
                                                  error = function(e) NA),
-                            n_books = length(books), n_games = sum(g), books = per_book, empty_samples = samples),
+                            n_books = length(books), n_games = sum(g), books = per_book, empty_samples = samples,
+                            lineup_samples = lu_samples),
                        path, auto_unbox = TRUE, pretty = TRUE)
 }
 `%|NA|%` <- function(a, b) if (length(a) == 0 || is.na(a)) b else a
