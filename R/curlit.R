@@ -263,3 +263,29 @@ curlit_parse_all <- function(dir = CURLIT_DIR) {
   # pool where the book name doesn't say (resolved later against the registry)
   list(games = g, ends = e, lineups = l)
 }
+
+# Build diagnostics (written next to the site so a remote build can be checked):
+# books on disk, games / line-ups parsed per book, and the first lines around a
+# "Game Results" page for books that parsed nothing.
+curlit_diagnostics <- function(cb, path, dir = CURLIT_DIR) {
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  fs <- list.files(dir, pattern = "\.txt$", full.names = TRUE)
+  books <- sub("\.txt$", "", basename(fs))
+  g <- if (!is.null(cb)) table(cb$games$book) else integer(0)
+  lu <- if (!is.null(cb)) tapply(cb$lineups$match_id, sub("^CL:([^:]+):.*$", "\1", cb$lineups$match_id),
+                                 function(x) length(unique(x))) else integer(0)
+  per_book <- lapply(books, function(b) list(book = b, size = file.size(fs[books == b]),
+    games = unname(as.integer(g[b] %|NA|% 0L)), games_with_lineups = unname(as.integer(lu[b] %|NA|% 0L))))
+  empty <- books[vapply(per_book, function(x) x$games == 0, logical(1))]
+  samples <- lapply(head(empty, 3), function(b) {
+    x <- readLines(fs[books == b], warn = FALSE, n = 4000)
+    i <- grep("Game Results", x)[1]
+    list(book = b, n_lines = length(x), game_results_found = !is.na(i),
+         sample = if (is.na(i)) head(x, 40) else x[max(1, i - 15):min(length(x), i + 25)])
+  })
+  jsonlite::write_json(list(pdftotext = tryCatch(system2(Sys.which("pdftotext"), "-v", stdout = TRUE, stderr = TRUE)[1],
+                                                 error = function(e) NA),
+                            n_books = length(books), n_games = sum(g), books = per_book, empty_samples = samples),
+                       path, auto_unbox = TRUE, pretty = TRUE)
+}
+`%|NA|%` <- function(a, b) if (length(a) == 0 || is.na(a)) b else a

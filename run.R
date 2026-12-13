@@ -46,6 +46,7 @@ build <- function() {
   dir.create(SITE_DIR)
   file.copy(list.files(WEB_DIR, full.names = TRUE), SITE_DIR, recursive = TRUE)
   export_site_data(fits, d, wt, wm, file.path(SITE_DIR, "data", "model.json"))
+  curlit_diagnostics(cb, file.path(SITE_DIR, "data", "diagnostics.json"))
   # Cache-busting build ID in the HTML so browsers pick up new JS/CSS
   build_id <- format(Sys.time(), "%Y%m%d%H%M")
   for (f in list.files(SITE_DIR, pattern = "\\.html$", recursive = TRUE, full.names = TRUE)) {
