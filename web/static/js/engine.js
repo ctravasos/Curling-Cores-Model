@@ -7,10 +7,13 @@
 
   // End-result distribution from the hammer team's view for a rating edge.
   // Multinomial logit: P(level) ∝ exp(a + b * edge/100), baseline level has 0.
-  function endDist(model, edge) {
+  // edge = hammer team rating minus opponent; level = matchup average minus 1500
+  function endDist(model, edge, level = 0, endsTotal = 8) {
     const x = (edge * (model.edge_scale ?? 1)) / 100;   // calibration factor from R
+    const z = level / 100, ten = endsTotal >= 10 ? 1 : 0;
     const levels = model.levels;
-    const eta = levels.map((l) => (l === model.baseline ? 0 : model.coef[l][0] + model.coef[l][1] * x));
+    const eta = levels.map((l) => (l === model.baseline ? 0 :
+      model.coef[l][0] + model.coef[l][1] * x + (model.coef[l][2] || 0) * z + (model.coef[l][3] || 0) * ten));
     const mx = Math.max(...eta);
     const w = eta.map((e) => Math.exp(e - mx));
     const s = w.reduce((a, b) => a + b, 0);
@@ -102,8 +105,9 @@
   // hammer null -> 50/50 blend (before the coin toss / draw-to-the-button).
   function priceGame(M, ratings, state, opts = {}) {
     const endsTotal = opts.endsTotal || M.ends_total;
-    const distA = endDist(M, ratings.a - ratings.b);
-    const distB = endDist(M, ratings.b - ratings.a);
+    const level = (ratings.a + ratings.b) / 2 - (M.init_rating || 1500);
+    const distA = endDist(M, ratings.a - ratings.b, level, endsTotal);
+    const distB = endDist(M, ratings.b - ratings.a, level, endsTotal);
     const run = (hA) => simulateFinal(endsTotal, { end: state.end, a: state.a, b: state.b, hammerA: hA },
                                       distA, distB, M.concede, M.max_score, 3, M.blank_keeps !== false);
     let final;

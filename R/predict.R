@@ -39,8 +39,9 @@ price_game <- function(team_a, team_b, end = 1, score_a = 0, score_b = 0,
   ra <- team_rating(pa, M$ratings)
   rb <- team_rating(pb, M$ratings)
 
-  dist_a <- make_end_dist(M$end_model, ra - rb)   # when A has hammer
-  dist_b <- make_end_dist(M$end_model, rb - ra)   # when B has hammer
+  lvl <- (ra + rb) / 2 - INIT_RATING
+  dist_a <- make_end_dist(M$end_model, ra - rb, lvl)   # when A has hammer
+  dist_b <- make_end_dist(M$end_model, rb - ra, lvl)   # when B has hammer
   conc   <- make_concede_fn(M$concede_model)
 
   run <- function(h_a) simulate_final(ends_total,

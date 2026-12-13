@@ -177,3 +177,4 @@ button.link { background: none; border: none; color: var(--text); text-decoratio
   .vs-mid { text-align: center; }
   .gtable td:first-child { width: auto; }
 }
+.price-ctrls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

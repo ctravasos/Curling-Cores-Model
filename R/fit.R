@@ -119,12 +119,20 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   n_t       <- unlist(unname(lapply(elo_t, `[[`, "n_games")))
   hist_t    <- do.call(rbind, lapply(elo_t, `[[`, "history"))
 
-  # End + concession models: 8-end Grand Slam games (largest, cleanest sample)
-  g8 <- gs[gs$n_reg_ends == 8, ]; g8$match_id <- as.character(g8$match_id)
-  e8 <- cl$ends; e8$match_id <- as.character(e8$match_id)
-  end_model_t <- fit_end_model(build_end_data(e8, g8, hist_t))
-  concede_t <- fit_concede_model(build_concede_data(e8[e8$match_id %in% g8$match_id, ], g8))
+  # End + concession models: every 4-player game with a linescore (Grand Slams,
+  # 8 ends, and World Curling events, 10 ends). ends_left in the concession model
+  # covers both lengths; the matchup level lets stronger fields score differently.
+  e_all <- cl$ends; e_all$match_id <- as.character(e_all$match_id)
+  if (!is.null(wt$ends)) {
+    ecols <- intersect(names(e_all), names(wt$ends))
+    e_all <- rbind(e_all[, ecols], wt$ends[wt$ends$match_id %in% team_games$match_id, ecols])
+  }
+  g_ls <- team_games[team_games$has_linescore %in% TRUE, ]
+  e_all <- e_all[e_all$match_id %in% g_ls$match_id, ]
+  end_model_t <- fit_end_model(build_end_data(e_all, g_ls, hist_t))
+  concede_t <- fit_concede_model(build_concede_data(e_all, g_ls))
   end_model_t$edge_scale <- calibrate_edge_scale(end_model_t, concede_t, blank_keeps = TRUE)
+  g8 <- gs[gs$n_reg_ends == 8, ]
 
   M <- list(ratings = ratings_t, n_games = n_t, history = hist_t,
             end_model = end_model_t, concede_model = concede_t,

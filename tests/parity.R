@@ -18,16 +18,19 @@ for (fmt in names(models)) {
   M <- models[[fmt]]
   conc <- make_concede_fn(M$concede_model)
   bk <- isTRUE(M$blank_keeps)
-  cases <- data.frame(edge = round(runif(n, -300, 300), 1), end = sample(1:9, n, TRUE),
+  cases <- data.frame(edge = round(runif(n, -300, 300), 1), mid = round(runif(n, 1350, 1850), 1),
+                      ends = sample(c(8L, 10L), n, TRUE), end = sample(1:11, n, TRUE),
                       a = sample(0:9, n, TRUE), b = sample(0:9, n, TRUE),
                       hammer = sample(c("a", "b", "none"), n, TRUE))
-  cases$b[cases$end == 9] <- cases$a[cases$end == 9]          # extra end only when tied
+  cases$end <- pmin(cases$end, cases$ends + 1L)
+  xe <- cases$end == cases$ends + 1L
+  cases$b[xe] <- cases$a[xe]                                  # extra end only when tied
   cases$a[cases$end == 1] <- 0; cases$b[cases$end == 1] <- 0
 
   r_price <- function(x) {
-    ra <- 1500 + x$edge / 2; rb <- 1500 - x$edge / 2
-    da <- make_end_dist(M$end_model, ra - rb); db <- make_end_dist(M$end_model, rb - ra)
-    run <- function(h) simulate_final(8, list(end = x$end, a = x$a, b = x$b, hammer_a = h), da, db, conc,
+    ra <- x$mid + x$edge / 2; rb <- x$mid - x$edge / 2; lvl <- x$mid - INIT_RATING
+    da <- make_end_dist(M$end_model, ra - rb, lvl, x$ends); db <- make_end_dist(M$end_model, rb - ra, lvl, x$ends)
+    run <- function(h) simulate_final(x$ends, list(end = x$end, a = x$a, b = x$b, hammer_a = h), da, db, conc,
                                       blank_keeps = bk)
     f <- if (x$hammer == "a") run(TRUE) else if (x$hammer == "b") run(FALSE) else 0.5 * run(TRUE) + 0.5 * run(FALSE)
     pr <- price_from_final(f, spreads = c(-2.5, -1.5, 1.5), totals = c(9.5, 10.5))
@@ -42,8 +45,8 @@ const E = require(%s); const fs = require("fs");
 const data = JSON.parse(fs.readFileSync(%s, "utf8")); const cases = JSON.parse(fs.readFileSync(%s, "utf8"));
 const M = data.models[%s];
 const res = cases.map((x) => {
-  const pr = E.priceGame(M, { a: 1500 + x.edge / 2, b: 1500 - x.edge / 2 },
-    { end: x.end, a: x.a, b: x.b, hammer: x.hammer === "none" ? null : x.hammer });
+  const pr = E.priceGame(M, { a: x.mid + x.edge / 2, b: x.mid - x.edge / 2 },
+    { end: x.end, a: x.a, b: x.b, hammer: x.hammer === "none" ? null : x.hammer }, { endsTotal: x.ends });
   return [pr.pA, pr.spread(-2.5), pr.spread(-1.5), pr.spread(1.5), pr.over(9.5), pr.over(10.5), pr.expMargin, pr.expTotal];
 });
 fs.writeFileSync(%s, JSON.stringify(res));',

@@ -264,6 +264,8 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
 
   list(id = gsub("[^a-z0-9]+", "-", tolower(paste(eg$event[1], division))),
        name = eg$event[1], division = division, format_key = fmt_key,
+       # Regulation ends: 8 for Slams and mixed doubles, 10 for World Curling 4-player
+       ends = as.integer(names(sort(table(eg$n_reg_ends), decreasing = TRUE))[1] %||% 8L),
        start = format(start), end = format(end), status = status,
        format = fmt, teams = teams, games = games, seeds = seeds)
 }

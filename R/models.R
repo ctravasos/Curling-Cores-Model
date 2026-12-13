@@ -20,6 +20,8 @@ build_end_data <- function(ends, games, history, levels = END_LEVELS) {
   e$cum_b <- ave(e$pts_b, e$match_id, FUN = function(x) c(0, head(cumsum(x), -1)))
   e$diff_h <- ifelse(e$hammer_a, e$cum_a - e$cum_b, e$cum_b - e$cum_a)
   e$edge   <- ifelse(e$hammer_a, e$rating_a - e$rating_b, e$rating_b - e$rating_a)
+  e$level  <- (e$rating_a + e$rating_b) / 2 - INIT_RATING   # how strong the matchup is overall
+  e$ten    <- as.numeric(e$n_reg_ends >= 10)                 # 10-end format (Worlds / Olympics) scores more per end
 
   x <- ifelse(e$hammer_a, e$pts_a - e$pts_b, e$pts_b - e$pts_a)
   lv <- as.integer(levels)
@@ -29,18 +31,24 @@ build_end_data <- function(ends, games, history, levels = END_LEVELS) {
   e
 }
 
-# v1 end model: multinomial on rating edge only (scaled by 100 for stability).
+# End model: multinomial on the hammer team's rating edge and the matchup's
+# average level (both per 100 points). Level lets stronger matchups score
+# differently, so pregame totals vary between games.
 fit_end_model <- function(end_data) {
   end_data$edge100 <- end_data$edge / 100
-  m <- multinom(result ~ edge100, data = end_data, trace = FALSE)
+  end_data$level100 <- (end_data$level %||% 0) / 100
+  end_data$ten <- end_data$ten %||% 0
+  f <- if (length(unique(end_data$ten)) > 1) result ~ edge100 + level100 + ten else result ~ edge100 + level100
+  m <- multinom(f, data = end_data, trace = FALSE, maxit = 300)
   m$levels_all <- levels(end_data$result)
   m
 }
 
 # Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
-make_end_dist <- function(model, edge) {
+make_end_dist <- function(model, edge, level = 0, ends_total = 8L) {
   edge <- edge * (model$edge_scale %||% 1)          # calibration (see calibrate_edge_scale)
-  p <- predict(model, newdata = data.frame(edge100 = edge / 100), type = "probs")
+  p <- predict(model, newdata = data.frame(edge100 = edge / 100, level100 = level / 100,
+                                           ten = as.numeric(ends_total >= 10)), type = "probs")
   lv <- model$levels_all %||% END_LEVELS
   p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
   p <- p / sum(p)

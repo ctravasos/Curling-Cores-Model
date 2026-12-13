@@ -14,7 +14,9 @@ library(jsonlite)
 model_json <- function(M) {
   cf <- coef(M$end_model)
   lv <- M$end_model$levels_all %||% END_LEVELS
-  coef_list <- lapply(rownames(cf), function(l) unname(cf[l, c("(Intercept)", "edge100")]))
+  # [intercept, edge, level, ten-end format]; missing terms -> 0
+  coef_list <- lapply(rownames(cf), function(l) vapply(c("(Intercept)", "edge100", "level100", "ten"),
+    function(k) if (k %in% colnames(cf)) unname(cf[l, k]) else 0, 0))
   names(coef_list) <- rownames(cf)
   baseline <- setdiff(lv, rownames(cf))
   tab <- concede_table(M$concede_model)
