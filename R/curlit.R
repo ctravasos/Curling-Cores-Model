@@ -112,7 +112,10 @@ parse_ends <- function(s, n_ends) {
 # "3 V SCHWARZ-VAN BERKEL Benoit", "1 McMILLAN Hammy". Surname = one or more words with
 # mostly capitals; first name = one capitalised word. Single-space separated only, so
 # the shot percentages in the next column (several spaces away) aren't swallowed.
-PLAYER_RE <- "(?<![A-Za-z0-9])([1-4AFM]) (?:([SV]) )?((?:[A-Z][A-Za-z'\\-]*[A-Z][A-Za-z'\\-]* )+[A-Z][a-z][A-Za-z'\\-]*)(?![A-Za-z])"
+# Newer poppler (GitHub's Ubuntu runner) pads the slot column: "4 S     JONES Jennifer",
+# "2       BIRCHARD Shannon". Allow up to 8 spaces after the slot / role; name words
+# stay single-spaced so the shot percentages further right aren't swallowed.
+PLAYER_RE <- "(?<![A-Za-z0-9])([1-4AFM]) {1,8}(?:([SV]) {1,8})?((?:[A-Z][A-Za-z'\\-]*[A-Z][A-Za-z'\\-]* )+[A-Z][a-z][A-Za-z'\\-]*)(?![A-Za-z])"
 
 # Find every player entry on each line; side = left or right of split_col
 # (where the second team's column starts).
