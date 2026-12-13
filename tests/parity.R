@@ -13,7 +13,7 @@ site_json <- normalizePath("site/data/model.json", "/")
 engine_js <- normalizePath("web/static/js/engine.js", "/")
 
 set.seed(1)
-n <- 200
+n <- as.integer(Sys.getenv("PARITY_N", "60"))   # states per format (more = slower; R predict is the bottleneck)
 for (fmt in names(models)) {
   M <- models[[fmt]]
   conc <- make_concede_fn(M$concede_model)

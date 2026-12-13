@@ -14,13 +14,13 @@ library(jsonlite)
 model_json <- function(M) {
   cf <- coef(M$end_model)
   lv <- M$end_model$levels_all %||% END_LEVELS
-  # [intercept, edge, level, ten-end format]; missing terms -> 0
-  coef_list <- lapply(rownames(cf), function(l) vapply(c("(Intercept)", "edge100", "level100", "ten"),
-    function(k) if (k %in% colnames(cf)) unname(cf[l, k]) else 0, 0))
+  # Coefficients by term name, per end result: {"-2": {"(Intercept)": .., "edge100": .., "sd": ..}, ...}
+  coef_list <- lapply(rownames(cf), function(l) as.list(cf[l, ]))
   names(coef_list) <- rownames(cf)
   baseline <- setdiff(lv, rownames(cf))
   tab <- concede_table(M$concede_model)
   list(levels = lv, baseline = baseline[1], coef = coef_list, edge_scale = M$end_model$edge_scale %||% 1,
+       spread_tau = M$end_model$spread_tau %||% 0,
        concede = list(min_end = M$concede_model$min_end,
                       min_deficit = M$concede_model$min_deficit,
                       tab = lapply(1:2, function(h) lapply(1:dim(tab)[2], function(l) round(tab[, l, h], 6)))),

@@ -31,6 +31,16 @@ build_end_data <- function(ends, games, history, levels = END_LEVELS) {
   e
 }
 
+# Score-state features for the end model (hammer team's view). A team well ahead
+# with hammer has much bigger ends (the trailing team has to gamble), which is
+# what makes real game margins wider than independent ends would give.
+STATE_CAP <- 4L
+state_features <- function(diff_h, ends_left) {
+  sd <- pmax(pmin(diff_h, STATE_CAP), -STATE_CAP)
+  late <- as.numeric(ends_left <= 3)
+  data.frame(sd = sd / 2, late = late, sd_late = late * sd / 2, sd_abs = abs(sd) / 2)
+}
+
 # End model: multinomial on the hammer team's rating edge and the matchup's
 # average level (both per 100 points). Level lets stronger matchups score
 # differently, so pregame totals vary between games.
@@ -38,8 +48,10 @@ fit_end_model <- function(end_data) {
   end_data$edge100 <- end_data$edge / 100
   end_data$level100 <- (end_data$level %||% 0) / 100
   end_data$ten <- end_data$ten %||% 0
-  f <- if (length(unique(end_data$ten)) > 1) result ~ edge100 + level100 + ten else result ~ edge100 + level100
-  m <- multinom(f, data = end_data, trace = FALSE, maxit = 300)
+  st <- state_features(end_data$diff_h, end_data$ends_left)
+  end_data <- cbind(end_data, st)
+  rhs <- c("edge100", "level100", if (length(unique(end_data$ten)) > 1) "ten", "sd", "sd_abs", "late", "sd_late")
+  m <- multinom(reformulate(rhs, "result"), data = end_data, trace = FALSE, maxit = 400)
   m$levels_all <- levels(end_data$result)
   m
 }
@@ -47,12 +59,57 @@ fit_end_model <- function(end_data) {
 # Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
 make_end_dist <- function(model, edge, level = 0, ends_total = 8L) {
   edge <- edge * (model$edge_scale %||% 1)          # calibration (see calibrate_edge_scale)
-  p <- predict(model, newdata = data.frame(edge100 = edge / 100, level100 = level / 100,
-                                           ten = as.numeric(ends_total >= 10)), type = "probs")
   lv <- model$levels_all %||% END_LEVELS
-  p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
-  p <- p / sum(p)
-  function(k, diff_h) p
+  tau <- model$spread_tau %||% 0
+  cache <- new.env()
+  # Distribution for end k given the hammer team's lead diff_h (cached per state)
+  function(k, diff_h) {
+    left <- ends_total - k + 1
+    key <- paste(max(min(diff_h, STATE_CAP), -STATE_CAP), as.integer(left <= 3))
+    if (!is.null(cache[[key]])) return(cache[[key]])
+    nd <- cbind(data.frame(edge100 = edge / 100, level100 = level / 100, ten = as.numeric(ends_total >= 10)),
+                state_features(diff_h, left))
+    p <- predict(model, newdata = nd, type = "probs")
+    p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
+    if (tau != 0) p <- p * exp(tau * abs(as.integer(lv)))
+    p <- p / sum(p)
+    cache[[key]] <- p
+    p
+  }
+}
+
+# Joint calibration of edge_scale (who wins) and spread_tau (by how much) to
+# history: by rating-gap band, match the actual favourite win rate and mean
+# absolute margin. games: data.frame with rating_a, rating_b, score_a, score_b,
+# n_reg_ends (training seasons only).
+calibrate_engine <- function(end_model, concede_model, blank_keeps, games, ends_total = 8L) {
+  g <- games[!is.na(games$score_a) & !is.na(games$rating_a) & games$n_reg_ends == ends_total, ]
+  if (nrow(g) < 200) ends_total <- as.integer(names(sort(table(games$n_reg_ends), decreasing = TRUE))[1])
+  g <- games[!is.na(games$score_a) & !is.na(games$rating_a) & games$n_reg_ends == ends_total, ]
+  gap <- abs(g$rating_a - g$rating_b)
+  fm <- ifelse(g$rating_a >= g$rating_b, g$score_a - g$score_b, g$score_b - g$score_a)
+  bands <- list(c(0, 50), c(50, 125), c(125, 250), c(250, 600))
+  tgt <- do.call(rbind, lapply(bands, function(b) {
+    i <- gap >= b[1] & gap < b[2]
+    if (sum(i) < 25) return(NULL)
+    data.frame(gap = mean(gap[i]), n = sum(i), win = mean(fm[i] > 0), absm = mean(abs(fm[i])))
+  }))
+  conc <- make_concede_fn(concede_model)
+  mm <- outer(0:MAX_SCORE, 0:MAX_SCORE, "-")
+  engine <- function(s, tau, e) {
+    m <- end_model; m$edge_scale <- s; m$spread_tau <- tau
+    da <- make_end_dist(m, e, 0, ends_total); db <- make_end_dist(m, -e, 0, ends_total)
+    f <- 0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = TRUE), da, db, conc, blank_keeps = blank_keeps) +
+         0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = FALSE), da, db, conc, blank_keeps = blank_keeps)
+    c(win = sum(f[mm > 0]) + 0.5 * sum(f[mm == 0]), absm = sum(f * abs(mm)))
+  }
+  # Win rates are on a 0-1 scale, margins on ~0-6: weight so both matter
+  loss <- function(par) {
+    r <- t(vapply(tgt$gap, function(e) engine(par[1], par[2], e), c(win = 0, absm = 0)))
+    sum(tgt$n * ((r[, "win"] - tgt$win)^2 / 0.01 + (r[, "absm"] - tgt$absm)^2 / 1))
+  }
+  o <- optim(c(1, 0), loss, method = "L-BFGS-B", lower = c(0.2, -0.6), upper = c(4, 0.6))
+  list(edge_scale = o$par[1], spread_tau = o$par[2], targets = tgt, ends = ends_total)
 }
 
 # Calibrate the engine to the Elo ratings. The backtest shows the Elo expected
@@ -74,6 +131,26 @@ calibrate_edge_scale <- function(end_model, concede_model, blank_keeps, ends_tot
   target <- elo_expect(gaps, 0)
   loss <- function(s) sum((vapply(gaps, function(e) engine_p(s, e), 0) - target)^2)
   optimize(loss, c(0.2, 4))$minimum
+}
+
+# Fit edge_scale + spread_tau and store them on the end model.
+# Which calibration to use is decided by the out-of-sample accuracy tests
+# (tests/accuracy.R). With the score-aware end model, the win-probability-only fit
+# is best for both formats; the joint margin fit (spread_tau) damaged totals in
+# testing, so it's off by default and kept only for experiments.
+apply_engine_calibration <- function(end_model, concede_model, blank_keeps, games, hist,
+                                     since = as.Date("2022-01-01"), joint = FALSE) {
+  if (!joint) {
+    end_model$edge_scale <- calibrate_edge_scale(end_model, concede_model, blank_keeps = blank_keeps)
+    end_model$spread_tau <- 0
+    return(end_model)
+  }
+  g <- merge(games, hist[, c("match_id", "rating_a", "rating_b")], by = "match_id")
+  g <- g[g$date >= since, ]
+  cal <- calibrate_engine(end_model, concede_model, blank_keeps, g)
+  end_model$edge_scale <- cal$edge_scale; end_model$spread_tau <- cal$spread_tau
+  end_model$calibration <- cal$targets
+  end_model
 }
 
 # Concession training table: one row per (game, end k >= 2) where the score

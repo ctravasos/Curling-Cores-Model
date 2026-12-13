@@ -7,15 +7,27 @@
 
   // End-result distribution from the hammer team's view for a rating edge.
   // Multinomial logit: P(level) ∝ exp(a + b * edge/100), baseline level has 0.
-  // edge = hammer team rating minus opponent; level = matchup average minus 1500
-  function endDist(model, edge, level = 0, endsTotal = 8) {
-    const x = (edge * (model.edge_scale ?? 1)) / 100;   // calibration factor from R
-    const z = level / 100, ten = endsTotal >= 10 ? 1 : 0;
+  // End-result distribution from the hammer team's view.
+  //   edge  = hammer team rating minus opponent      level = matchup average minus 1500
+  //   diffH = hammer team's lead before the end     endsLeft = ends left including this one
+  // Mirrors make_end_dist() in R/models.R (state_features: lead capped at +-4, "late" = 3 or fewer ends left).
+  const STATE_CAP = 4;
+  function endDist(model, edge, level = 0, endsTotal = 8, diffH = 0, endsLeft = 8) {
+    const sdRaw = Math.max(-STATE_CAP, Math.min(STATE_CAP, diffH));
+    const late = endsLeft <= 3 ? 1 : 0;
+    const v = { "(Intercept)": 1, edge100: (edge * (model.edge_scale ?? 1)) / 100, level100: level / 100,
+                ten: endsTotal >= 10 ? 1 : 0, sd: sdRaw / 2, sd_abs: Math.abs(sdRaw) / 2, late, sd_late: late * sdRaw / 2 };
     const levels = model.levels;
-    const eta = levels.map((l) => (l === model.baseline ? 0 :
-      model.coef[l][0] + model.coef[l][1] * x + (model.coef[l][2] || 0) * z + (model.coef[l][3] || 0) * ten));
-    const mx = Math.max(...eta);
-    const w = eta.map((e) => Math.exp(e - mx));
+    const eta = levels.map((l) => {
+      if (l === model.baseline) return 0;
+      const c = model.coef[l]; let s = 0;
+      for (const k in c) s += c[k] * (v[k] ?? 0);
+      return s;
+    });
+    const tau = model.spread_tau || 0;                    // spread calibration from R
+    const eta2 = eta.map((e, i) => e + tau * Math.abs(Number(levels[i])));
+    const mx = Math.max(...eta2);
+    const w = eta2.map((e) => Math.exp(e - mx));
     const s = w.reduce((a, b) => a + b, 0);
     return { pts: levels.map(Number), p: w.map((v) => v / s) };
   }
@@ -31,7 +43,9 @@
   // Distribution over final (scoreA, scoreB). Returns a flat Float64Array of S*S, index a*S + b.
   // start = {end, a, b, hammerA}; distA/distB = endDist() for when A / B has hammer.
   // blankKeeps: true = 4-player (blank keeps hammer); false = mixed doubles (blank passes it)
+  // distA / distB: either a fixed distribution {pts, p} or a function (k, diffH) -> {pts, p}
   function simulateFinal(endsTotal, start, distA, distB, concede, maxScore, maxExtra = 3, blankKeeps = true) {
+    const getD = (d, k, dh) => (typeof d === "function" ? d(k, dh) : d);
     const S = maxScore + 1;
     const idx = (a, b, h) => (h * S + a) * S + b;   // h: 0 = A has hammer, 1 = B
     let P = new Float64Array(2 * S * S);
@@ -63,10 +77,10 @@
       }
       const Pn = new Float64Array(2 * S * S);    // play end k
       for (let h = 0; h < 2; h++) {
-        const dist = h === 0 ? distA : distB;
         for (let a = 0; a < S; a++) for (let b = 0; b < S; b++) {
           const m = P[idx(a, b, h)];
           if (m === 0) continue;
+          const dist = getD(h === 0 ? distA : distB, k, h === 0 ? a - b : b - a);
           for (let j = 0; j < dist.p.length; j++) {
             const p = dist.p[j];
             if (p === 0) continue;
@@ -106,8 +120,17 @@
   function priceGame(M, ratings, state, opts = {}) {
     const endsTotal = opts.endsTotal || M.ends_total;
     const level = (ratings.a + ratings.b) / 2 - (M.init_rating || 1500);
-    const distA = endDist(M, ratings.a - ratings.b, level, endsTotal);
-    const distB = endDist(M, ratings.b - ratings.a, level, endsTotal);
+    // Distribution depends on the lead and how late it is: cache per (lead, late)
+    const stateDist = (edge) => {
+      const cache = {};
+      return (k, dh) => {
+        const left = endsTotal - k + 1;
+        const key = Math.max(-STATE_CAP, Math.min(STATE_CAP, dh)) + "|" + (left <= 3 ? 1 : 0);
+        return cache[key] || (cache[key] = endDist(M, edge, level, endsTotal, dh, left));
+      };
+    };
+    const distA = stateDist(ratings.a - ratings.b);
+    const distB = stateDist(ratings.b - ratings.a);
     const run = (hA) => simulateFinal(endsTotal, { end: state.end, a: state.a, b: state.b, hammerA: hA },
                                       distA, distB, M.concede, M.max_score, 3, M.blank_keeps !== false);
     let final;

@@ -555,7 +555,14 @@ function viewAbout() {
   <p>A model gives the chance of every end result (steal, blank, score 1, 2, 3...) for the rating gap and who has hammer. The game
   is then played out exactly, end by end, including extra ends and the chance the trailing team concedes, which gives the full
   distribution of final scores. Moneyline, spread and total all come from that one distribution, and update after every end.
-  Prices are calibrated: backtested on every game since 2018, a team priced at 70% wins about 70% of the time.</p>
+  The end model is score-aware: a team well ahead with hammer scores bigger ends because the trailing team has to gamble,
+  which is why real margins are wider than they'd be if every end were independent.</p>
+  <h2>Accuracy</h2>
+  <p>Tested out of sample on 1,753 games from the last two seasons, with the models refit only on earlier games. 4-player: the
+  favourite won 68.8% of games and prices were calibrated (teams priced at 70% won about 70%); predicted totals averaged 11.4
+  against 11.6 actual. Mixed doubles: the favourite won 70.9%, totals calibrated. Live prices beat the same engine without
+  ratings at every stage of the game. One known weakness: strong 4-player favourites cover the spread a bit less often than
+  priced (about 54% covered when priced 60% at -1.5).</p>
   <h2>Outrights</h2>
   <p>Each tournament is simulated ${N_SIMS.toLocaleString()} times from the current standings, playing out the remaining round robin
   and the playoff bracket.</p>

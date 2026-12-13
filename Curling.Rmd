@@ -149,6 +149,29 @@ calibration_table(btm$pred, btm$y)
 c(four_player = fits$team$end_model$edge_scale, mixed_doubles = fits$mixed$end_model$edge_scale)
 ```
 
+## 4d. Accuracy by market (out of sample)
+
+`tests/accuracy.R` refits the end and concession models on games before each test season and scores moneyline,
+spread, totals and live win probability with the website's engine. Run it from the project root (takes a few
+minutes); this chunk shows the latest results file.
+
+```{r accuracy}
+acc_file <- "data/processed/accuracy.json"
+if (file.exists(acc_file)) {
+  acc <- jsonlite::fromJSON(acc_file)
+  for (f in c("team", "mixed")) {
+    a <- acc[[f]]; cat("
+==", f, ":", a$games, "test games
+")
+    print(rbind(coin = unlist(a$moneyline_all$coin)[2:4], model = unlist(a$moneyline_hammer_known$model)[2:4]))
+    print(a$calibration_moneyline)
+    cat("Mean total predicted", round(a$distribution$mean_total$predicted, 2), "actual", round(a$distribution$mean_total$actual, 2), "
+")
+  }
+} else cat("Run Rscript tests/accuracy.R first.
+")
+```
+
 ## 5. Current top teams
 
 ```{r top-teams}

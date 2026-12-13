@@ -45,6 +45,21 @@ for history over a rolling 12-year window, currently 2014 on (World Championship
 doubles), parsed for linescores, first-end hammer and full line-ups. About 4,700 4-player and 2,000 mixed doubles
 games are rated, over 1,300 players.
 
+## Accuracy (out of sample)
+
+`Rscript tests/accuracy.R` refits the models on games before each test season (2025-26, 2026-27) and scores every
+market the site publishes against simple baselines, using the site's own engine. Latest run (1,753 test games):
+
+| | 4-player | Mixed doubles |
+|---|---|---|
+| Moneyline (favourite won / log loss, coin flip 0.693) | 68.8% / 0.579, calibrated | 70.9% / 0.583 |
+| Totals | mean 11.4 vs 11.6 actual; beats historical rate | mean 12.8 vs 12.9; calibrated |
+| Spread -1.5 (priced vs covered) | 60% vs 54%: favourites slightly rich | 57% vs 63% |
+| Live win probability | beats the no-ratings engine at every stage | same |
+
+The end model is score-aware: a team well ahead with hammer has much bigger ends (the trailing team gambles), which
+is what makes real margins wider than independent ends would give.
+
 ## Files
 
 | File | What it does |
