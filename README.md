@@ -8,17 +8,12 @@ automatically several times a day.
 
 ## What's on the site
 
-- **Tournaments**: pick an event (live, upcoming or recent). Each event page leads with **outrights**: every team's chance
-  to make the playoffs, reach the semis and final, and win, as probability and fair American odds, from 10,000
-  simulations of the rest of the event. Below that, every game by day with pregame prices (or the final score).
-- **Price a game**: pick any two teams or open an upcoming game, set first-end hammer, then fill in the linescore
-  end by end. Moneyline, spreads (±1.5 to ±3.5) and totals update to the state after each completed end, alongside
-  the pregame price and the full final-margin distribution. The state is in the URL, so a priced game can be shared.
-- **Ratings**: a Teams tab (club teams, mixed doubles pairs) and an Individuals tab: every player's Elo, filterable by
-  country and pool. Tick up to four players (two for mixed doubles) to build a custom team, see its rating, and price
-  it against any team.
-- **International events**: until a country's line-up is confirmed, it's assumed to be the country's four
-  highest-rated active players (best woman + best man in mixed doubles).
+- **Games** (home): every game in the next week across all events, with moneyline, spread and total. Click one to price it.
+- **Tournaments**: odds to win each event (10,000 simulations from the current standings) and every game.
+- **Price**: four player slots per side (two for mixed doubles). Search any player, or load a club team or a country's
+  best four, then swap players one by one. Set first-end hammer and type the linescore end by end for live prices:
+  moneyline, spreads, totals and the final-margin distribution. The whole state is in the URL.
+- **Ratings**: every player's individual Elo by format and country, plus club teams / mixed doubles pairs.
 
 ## How it works
 
