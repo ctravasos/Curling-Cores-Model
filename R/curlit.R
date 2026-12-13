@@ -269,10 +269,10 @@ curlit_parse_all <- function(dir = CURLIT_DIR) {
 # "Game Results" page for books that parsed nothing.
 curlit_diagnostics <- function(cb, path, dir = CURLIT_DIR) {
   dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  fs <- list.files(dir, pattern = "\.txt$", full.names = TRUE)
-  books <- sub("\.txt$", "", basename(fs))
+  fs <- list.files(dir, pattern = "[.]txt$", full.names = TRUE)
+  books <- sub("[.]txt$", "", basename(fs))
   g <- if (!is.null(cb)) table(cb$games$book) else integer(0)
-  lu <- if (!is.null(cb)) tapply(cb$lineups$match_id, sub("^CL:([^:]+):.*$", "\1", cb$lineups$match_id),
+  lu <- if (!is.null(cb)) tapply(cb$lineups$match_id, sub("^CL:([^:]+):.*$", "\\1", cb$lineups$match_id),
                                  function(x) length(unique(x))) else integer(0)
   per_book <- lapply(books, function(b) list(book = b, size = file.size(fs[books == b]),
     games = unname(as.integer(g[b] %|NA|% 0L)), games_with_lineups = unname(as.integer(lu[b] %|NA|% 0L))))
