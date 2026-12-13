@@ -561,8 +561,9 @@ function viewAbout() {
   <p>Tested out of sample on 1,753 games from the last two seasons, with the models refit only on earlier games. 4-player: the
   favourite won 68.8% of games and prices were calibrated (teams priced at 70% won about 70%); predicted totals averaged 11.4
   against 11.6 actual. Mixed doubles: the favourite won 70.9%, totals calibrated. Live prices beat the same engine without
-  ratings at every stage of the game. One known weakness: strong 4-player favourites cover the spread a bit less often than
-  priced (about 54% covered when priced 60% at -1.5).</p>
+  ratings at every stage of the game. One known weakness: 4-player favourites have covered the spread a bit less often than priced in the last
+  two seasons (about 54% covered when priced 60% at -1.5). That looks like recent seasons being closer than usual rather
+  than a fixable model error: in 2021-23 favourites covered more than priced.</p>
   <h2>Outrights</h2>
   <p>Each tournament is simulated ${N_SIMS.toLocaleString()} times from the current standings, playing out the remaining round robin
   and the playoff bracket.</p>

@@ -50,7 +50,11 @@ fit_end_model <- function(end_data) {
   end_data$ten <- end_data$ten %||% 0
   st <- state_features(end_data$diff_h, end_data$ends_left)
   end_data <- cbind(end_data, st)
-  rhs <- c("edge100", "level100", if (length(unique(end_data$ten)) > 1) "ten", "sd", "sd_abs", "late", "sd_late")
+  two_fmt <- length(unique(end_data$ten)) > 1
+  end_data$edge_ten <- end_data$edge100 * end_data$ten     # rating gap is worth a different amount per end in 10-end games
+  # sd_edge: does a lead play differently for the stronger team? (favourites protecting a lead)
+  end_data$sd_edge <- end_data$sd * end_data$edge100
+  rhs <- c("edge100", "level100", if (two_fmt) c("ten", "edge_ten"), "sd", "sd_abs", "late", "sd_late", "sd_edge")
   m <- multinom(reformulate(rhs, "result"), data = end_data, trace = FALSE, maxit = 400)
   m$levels_all <- levels(end_data$result)
   m
@@ -58,7 +62,10 @@ fit_end_model <- function(end_data) {
 
 # Returns a function(k, diff_h) usable by simulate_final(), for a fixed edge.
 make_end_dist <- function(model, edge, level = 0, ends_total = 8L) {
-  edge <- edge * (model$edge_scale %||% 1)          # calibration (see calibrate_edge_scale)
+  # Calibration: the same rating gap is worth different win chances in 8-end
+  # (Slam) and 10-end (World Curling) games, so each format has its own scale
+  sc <- if (ends_total >= 10) (model$edge_scale10 %||% model$edge_scale %||% 1) else (model$edge_scale %||% 1)
+  edge <- edge * sc
   lv <- model$levels_all %||% END_LEVELS
   tau <- model$spread_tau %||% 0
   cache <- new.env()
@@ -67,8 +74,10 @@ make_end_dist <- function(model, edge, level = 0, ends_total = 8L) {
     left <- ends_total - k + 1
     key <- paste(max(min(diff_h, STATE_CAP), -STATE_CAP), as.integer(left <= 3))
     if (!is.null(cache[[key]])) return(cache[[key]])
-    nd <- cbind(data.frame(edge100 = edge / 100, level100 = level / 100, ten = as.numeric(ends_total >= 10)),
+    ten <- as.numeric(ends_total >= 10)
+    nd <- cbind(data.frame(edge100 = edge / 100, level100 = level / 100, ten = ten, edge_ten = ten * edge / 100),
                 state_features(diff_h, left))
+    nd$sd_edge <- nd$sd * nd$edge100
     p <- predict(model, newdata = nd, type = "probs")
     p <- p[lv]; p[is.na(p)] <- 0; names(p) <- lv
     if (tau != 0) p <- p * exp(tau * abs(as.integer(lv)))
@@ -118,19 +127,33 @@ calibrate_engine <- function(end_model, concede_model, blank_keeps, games, ends_
 # confident (mixed doubles). Find the factor s so that, scaling the gap by s,
 # the engine's pregame win probability (hammer 50/50) matches elo_expect() over
 # a range of gaps.
+# slope: how much of the Elo gap actually shows up in results for this format
+# (fitted from history by elo_slope(); 1 = Elo already calibrated).
 calibrate_edge_scale <- function(end_model, concede_model, blank_keeps, ends_total = 8L,
-                                 gaps = c(25, 50, 100, 150, 200, 300)) {
+                                 gaps = c(25, 50, 100, 150, 200, 300), slope = 1) {
   conc <- make_concede_fn(concede_model)
   engine_p <- function(s, e) {
-    m <- end_model; m$edge_scale <- s
-    da <- make_end_dist(m, e); db <- make_end_dist(m, -e)
+    m <- end_model; m$edge_scale <- s; m$edge_scale10 <- s
+    da <- make_end_dist(m, e, 0, ends_total); db <- make_end_dist(m, -e, 0, ends_total)
     f <- 0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = TRUE), da, db, conc, blank_keeps = blank_keeps) +
          0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = FALSE), da, db, conc, blank_keeps = blank_keeps)
     sum(f[row(f) > col(f)])
   }
-  target <- elo_expect(gaps, 0)
+  target <- elo_expect(slope * gaps, 0)
   loss <- function(s) sum((vapply(gaps, function(e) engine_p(s, e), 0) - target)^2)
-  optimize(loss, c(0.2, 4))$minimum
+  optimize(loss, c(0.1, 5))$minimum
+}
+
+# How well the Elo gap predicts results in a given format: logistic slope on the
+# Elo logit (1 = calibrated, <1 = Elo over-confident). Shrunk toward 1 when the
+# sample is small.
+elo_slope <- function(games, hist, ends_total, since = as.Date("2019-01-01"), prior_n = 300) {
+  g <- merge(games, hist[, c("match_id", "rating_a", "rating_b")], by = "match_id")
+  g <- g[!is.na(g$score_a) & g$score_a != g$score_b & g$date >= since & g$n_reg_ends == ends_total, ]
+  if (nrow(g) < 50) return(1)
+  y <- as.numeric(g$score_a > g$score_b); x <- (g$rating_a - g$rating_b) / 400 * log(10)
+  b <- unname(coef(glm(y ~ 0 + x, family = binomial)))
+  (nrow(g) * b + prior_n * 1) / (nrow(g) + prior_n)
 }
 
 # Fit edge_scale + spread_tau and store them on the end model.
@@ -141,7 +164,11 @@ calibrate_edge_scale <- function(end_model, concede_model, blank_keeps, ends_tot
 apply_engine_calibration <- function(end_model, concede_model, blank_keeps, games, hist,
                                      since = as.Date("2022-01-01"), joint = FALSE) {
   if (!joint) {
-    end_model$edge_scale <- calibrate_edge_scale(end_model, concede_model, blank_keeps = blank_keeps)
+    s8 <- elo_slope(games, hist, 8L); s10 <- elo_slope(games, hist, 10L)
+    end_model$edge_scale   <- calibrate_edge_scale(end_model, concede_model, blank_keeps, 8L, slope = s8)
+    end_model$edge_scale10 <- if (any(games$n_reg_ends >= 10))
+      calibrate_edge_scale(end_model, concede_model, blank_keeps, 10L, slope = s10) else end_model$edge_scale
+    end_model$elo_slope <- c(`8` = s8, `10` = s10)
     end_model$spread_tau <- 0
     return(end_model)
   }

@@ -15,8 +15,11 @@
   function endDist(model, edge, level = 0, endsTotal = 8, diffH = 0, endsLeft = 8) {
     const sdRaw = Math.max(-STATE_CAP, Math.min(STATE_CAP, diffH));
     const late = endsLeft <= 3 ? 1 : 0;
-    const v = { "(Intercept)": 1, edge100: (edge * (model.edge_scale ?? 1)) / 100, level100: level / 100,
-                ten: endsTotal >= 10 ? 1 : 0, sd: sdRaw / 2, sd_abs: Math.abs(sdRaw) / 2, late, sd_late: late * sdRaw / 2 };
+    // Calibration scale per format: 8-end (Slams) and 10-end (World Curling) games differ
+    const sc = endsTotal >= 10 ? (model.edge_scale10 ?? model.edge_scale ?? 1) : (model.edge_scale ?? 1);
+    const ten = endsTotal >= 10 ? 1 : 0, e100 = (edge * sc) / 100;
+    const v = { "(Intercept)": 1, edge100: e100, level100: level / 100, ten, edge_ten: ten * e100,
+                sd: sdRaw / 2, sd_abs: Math.abs(sdRaw) / 2, late, sd_late: late * sdRaw / 2, sd_edge: (sdRaw / 2) * e100 };
     const levels = model.levels;
     const eta = levels.map((l) => {
       if (l === model.baseline) return 0;

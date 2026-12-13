@@ -59,7 +59,7 @@ function newAcc() {
   return { ml: { y: [], coin: [], hammer: [], elo: [], model5050: [], modelH: [], yH: [], hammerH: [], eloH: [], modelHH: [] },
            spread: { "1.5": { p: [], b: [], y: [] }, "2.5": { p: [], b: [], y: [] } },
            total: { p: [], b: [], y: [] }, rpsT: { m: [], b: [] }, rpsM: { m: [], b: [] }, mae: { m: [], b: [] },
-           totMean: { m: [], y: [] },
+           totMean: { m: [], y: [] }, sp8: { p: [], y: [] }, sp10: { p: [], y: [] },
            live: {}, liveAll: { p: [], y: [], peq: [] }, n: 0, seasons: {} };
 }
 const liveBucket = (endsLeft) => (endsLeft <= 0 ? "extra ends" : endsLeft <= 2 ? "1-2 ends left" : endsLeft <= 5 ? "3-5 ends left" : "6+ ends left");
@@ -84,6 +84,8 @@ for (const c of D.cases) {
 
   // Spread: model favourite to cover -1.5 / -2.5
   const favA = ph.pA >= 0.5, favMargin = favA ? c.sa - c.sb : c.sb - c.sa;
+  { const p15 = favA ? ph.spread(-1.5) : 1 - ph.spread(1.5); const bucket = c.ends >= 10 ? A.sp10 : A.sp8;
+    bucket.p.push(p15); bucket.y.push(favMargin > 1.5 ? 1 : 0); }
   for (const L of [1.5, 2.5]) {
     const p = favA ? ph.spread(-L) : 1 - ph.spread(L);
     A.spread[L.toFixed(1)].p.push(p); A.spread[L.toFixed(1)].b.push(B.cover[L.toFixed(1)]);
@@ -138,6 +140,8 @@ for (const [fmt, A] of Object.entries(R)) {
       cover_rate: mean(v.y), model_mean: mean(v.p) }])),
     calibration_spread: calib([...A.spread["1.5"].p, ...A.spread["2.5"].p], [...A.spread["1.5"].y, ...A.spread["2.5"].y]),
     totals: { model: score(A.total.p, A.total.y), baseline: score(A.total.b, A.total.y) },
+    spread15_by_format: { "8": { n: A.sp8.y.length, priced: mean(A.sp8.p), covered: mean(A.sp8.y), brier: score(A.sp8.p, A.sp8.y).brier },
+                          "10": { n: A.sp10.y.length, priced: mean(A.sp10.p), covered: mean(A.sp10.y), brier: score(A.sp10.p, A.sp10.y).brier } },
     calibration_totals: calib(A.total.p, A.total.y),
     distribution: { rps_total: { model: mean(A.rpsT.m), baseline: mean(A.rpsT.b) },
                     rps_margin: { model: mean(A.rpsM.m), baseline: mean(A.rpsM.b) },
