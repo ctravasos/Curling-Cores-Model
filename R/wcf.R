@@ -19,18 +19,20 @@ WCF_DIR  <- "data/raw/wcf"
 # Add rows here as new events appear on livescores.worldcurling.org.
 # (WMDQE26 is the same event as 2627 WMDQE, so it's left out.)
 WCF_COMPS <- data.frame(
-  season = c("2526",  "2526",  "2627",  "2627",  "2627", "2627", "2627"),
-  comp   = c("WMDQE", "WMDCC", "WMDQE", "WMDCC", "ECC",  "ECC",  "WMCC"),
-  event  = c(1L,      1L,      1L,      1L,      1L,     2L,     1L),
+  season = c("2526",  "2526",  "2627",  "2627",  "2627", "2627", "2627", "2627", "2627", "2627"),
+  comp   = c("WMDQE", "WMDCC", "WMDQE", "WMDCC", "ECC",  "ECC",  "WMCC", "WWCC", "WUNI", "WUNI"),
+  event  = c(1L,      1L,      1L,      1L,      1L,     2L,     1L,     1L,     1L,     2L),
   name   = c("World Mixed Doubles Qualification Event 2025",
              "World Mixed Doubles Championship 2026",
              "World Mixed Doubles Qualification Event 2026",
              "World Mixed Doubles Championship 2027",
              "European Curling Championships 2026",
              "European Curling Championships 2026",
-             "World Men's Curling Championship 2027"),
-  format = c("mixed", "mixed", "mixed", "mixed", "team", "team", "team"),
-  pool   = c(NA,      NA,      NA,      NA,      "men",  "women", "men"),
+             "World Men's Curling Championship 2027",
+             "World Women's Curling Championship 2027",   # schedule not published yet: appears automatically
+             "World University Games 2027", "World University Games 2027"),
+  format = c("mixed", "mixed", "mixed", "mixed", "team", "team", "team", "team", "team", "team"),
+  pool   = c(NA,      NA,      NA,      NA,      "men",  "women", "men",  "women", "men",  "women"),
   stringsAsFactors = FALSE)
 WCF_MIXED <- WCF_COMPS[WCF_COMPS$format == "mixed", ]
 WCF_TEAM  <- WCF_COMPS[WCF_COMPS$format == "team", ]

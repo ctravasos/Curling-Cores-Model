@@ -212,7 +212,7 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
   teams <- lapply(team_ids, function(tid) {
     lu <- lineup_of(tid)
     list(id = as.character(tid), name = unname(name_of[as.character(tid)]),
-         rating = round(rating_of(lu$ids), 1), lineup = lu$ids, projected = lu$projected,
+         rating = round(rating_of(lu$ids), 1), lineup = I(as.character(lu$ids)), projected = lu$projected,
          group = unname(pool_of[as.character(tid)]))
   })
   team_by_id <- setNames(teams, vapply(teams, function(t) t$id, ""))
@@ -232,8 +232,8 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
     list(id = as.character(x$match_id), date = format(x$date), time = x$time %||% "",
          stage = x$stage, code = x$code, draw = x$draw %||% "", sheet = x$sheet %||% "",
          status = x$status, done = done, tbd = tbd,
-         a = list(id = as.character(x$team_a_id), name = x$team_a, lineup = lu_a),
-         b = list(id = as.character(x$team_b_id), name = x$team_b, lineup = lu_b),
+         a = list(id = as.character(x$team_a_id), name = x$team_a, lineup = I(as.character(lu_a))),
+         b = list(id = as.character(x$team_b_id), name = x$team_b, lineup = I(as.character(lu_b))),
          score = if (done) c(x$score_a, x$score_b) else NULL,
          hammer_a = if (is.na(x$hammer_a_e1)) NULL else x$hammer_a_e1,
          winner = if (done && x$score_a != x$score_b)

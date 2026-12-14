@@ -52,10 +52,21 @@ function teamRating(ids, fmt) {
 }
 
 // ---------------------------------------------------------------- boot + routing
+// Line-ups must be arrays; older data files could hold a single ID as a string
+const asList = (x) => (Array.isArray(x) ? x.map(String) : x == null || typeof x === "object" ? [] : [String(x)]);
+function normalise(d) {
+  for (const t of d.teams || []) t.lineup = asList(t.lineup);
+  for (const ev of d.events || []) {
+    for (const t of ev.teams || []) t.lineup = asList(t.lineup);
+    for (const g of ev.games || []) { g.a.lineup = asList(g.a.lineup); g.b.lineup = asList(g.b.lineup); }
+  }
+  return d;
+}
+
 fetch("data/model.json?v=" + Date.now())
   .then((r) => r.json())
   .then((d) => {
-    DATA = d;
+    DATA = normalise(d);
     d.teams.forEach((t) => (TEAM[t.id] = t));
     document.getElementById("updated").textContent = d.updated;
     window.addEventListener("hashchange", route);

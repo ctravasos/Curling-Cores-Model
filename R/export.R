@@ -61,7 +61,7 @@ team_list <- function(M, today) {
     rec <- yr[yr$team_id == t$team_id, ]
     list(id = as.character(t$team_id), name = t$team, pool = t$pool,
          rating = round(team_rating(lu, M$ratings), 1),
-         lineup = lu, w = sum(rec$won), l = sum(!rec$won), last_game = format(t$date))
+         lineup = I(as.character(lu)), w = sum(rec$won), l = sum(!rec$won), last_game = format(t$date))
   })
 }
 
@@ -90,7 +90,7 @@ mixed_list <- function(Mm, reg, today) {
     list(id = paste0("md:", u$pair), name = sprintf("%s (%s)", u$country, paste(surname(ids), collapse = " / ")),
          country = u$country, noc = u$noc, pool = "mixed",
          rating = round(team_rating(ids, Mm$ratings, init = INIT_RATING), 1),
-         lineup = ids, w = sum(rec$won), l = sum(!rec$won), last_game = format(u$date))
+         lineup = I(as.character(ids)), w = sum(rec$won), l = sum(!rec$won), last_game = format(u$date))
   })
 }
 
