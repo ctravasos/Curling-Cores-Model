@@ -17,10 +17,11 @@
 # Run from the project root:   Rscript tests/accuracy.R        (REFIT=1 rebuilds from raw data)
 # Output: data/processed/accuracy.json and a printed report.
 
-for (f in c("gsoc", "wcf", "curlit", "players", "engine", "ratings", "models", "fit", "export"))
+for (f in c("gsoc", "wcf", "curlit", "players", "engine", "ratings", "models", "fit", "events", "export"))
   source(file.path("R", paste0(f, ".R")))
 
-TEST_SEASONS <- c(2025L, 2026L)          # seasons starting Sept 1 of these years
+# Seasons starting Sept 1 of these years. Override: ACC_SEASONS=2022:2026
+TEST_SEASONS <- eval(parse(text = Sys.getenv("ACC_SEASONS", "2022:2026")))
 season_start <- function(y) as.Date(sprintf("%d-09-01", y))
 
 # ---------------------------------------------------------------- inputs
@@ -91,7 +92,10 @@ baselines <- function(g, hist) {
 
 mk_case <- function(x, ls, fmt, y) {
   if (is.null(ls) || !nrow(ls) || sum(ls$pts_a) != x$score_a || sum(ls$pts_b) != x$score_b) return(NULL)
-  list(id = x$match_id, fmt = fmt, season = y, ends = x$n_reg_ends, ra = x$rating_a, rb = x$rating_b,
+  src <- if (grepl("^[0-9]+$", x$match_id)) "Grand Slam" else "World Curling"
+  stg <- if (STAGE_MAP(x$stage %||% "") %in% c("qf", "sf", "f", "bronze", "po", "tb")) "playoffs" else "round robin"
+  list(id = x$match_id, fmt = fmt, season = y, pool = x$pool, src = src, stage = stg,
+       ends = x$n_reg_ends, ra = x$rating_a, rb = x$rating_b,
        h = if (is.na(x$hammer_a_e1)) NULL else x$hammer_a_e1, elo = x$exp_a,
        ls = unname(lapply(seq_len(nrow(ls)), function(j) c(ls$pts_a[j], ls$pts_b[j]))),
        sa = x$score_a, sb = x$score_b, conc = isTRUE(x$conceded_game))
@@ -114,7 +118,7 @@ for (y in TEST_SEASONS) {
 
   # Mixed doubles, with 4-player ratings frozen at the season start
   other <- unlist(unname(lapply(split(tr, tr$pool), function(g) run_elo(g, tl)$ratings)))
-  hm <- run_elo(mg, ml, blend = list(other = other, w = MD_WEIGHT))$history
+  hm <- run_elo(mg, ml, k = MD_K_FACTOR, blend = list(other = other, w = MD_WEIGHT))$history
   hm$match_id <- as.character(hm$match_id)
   mtr <- mg[mg$date < s0, ]
   mte <- mg[mg$date >= s0 & mg$date < s1 & !is.na(mg$score_a), ]
@@ -127,7 +131,7 @@ for (y in TEST_SEASONS) {
 cases <- Filter(Negate(is.null), cases)
 message(length(cases), " test games")
 
-inp_json <- normalizePath(tempfile(fileext = ".json"), "/", FALSE)
+inp_json <- "data/processed/accuracy_cases.json"   # kept so the scoring step can be rerun alone: node tests/accuracy.js data/processed/accuracy_cases.json data/processed/accuracy.json
 out_json <- "data/processed/accuracy.json"
 jsonlite::write_json(list(models = models, base = base, cases = cases), inp_json,
                      auto_unbox = TRUE, digits = NA, null = "null")

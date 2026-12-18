@@ -33,6 +33,7 @@ for (fmt in names(models)) {
     run <- function(h) simulate_final(x$ends, list(end = x$end, a = x$a, b = x$b, hammer_a = h), da, db, conc,
                                       blank_keeps = bk)
     f <- if (x$hammer == "a") run(TRUE) else if (x$hammer == "b") run(FALSE) else 0.5 * run(TRUE) + 0.5 * run(FALSE)
+    if (x$end == 1 && x$a == 0 && x$b == 0) f <- compress_margins(f, margin_shrink_for(M$end_model, x$ends))
     pr <- price_from_final(f, spreads = c(-2.5, -1.5, 1.5), totals = c(9.5, 10.5))
     c(pr$moneyline$prob[1], pr$spread$prob, pr$total$over, pr$exp_margin, pr$exp_total)
   }

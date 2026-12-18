@@ -569,12 +569,12 @@ function viewAbout() {
   The end model is score-aware: a team well ahead with hammer scores bigger ends because the trailing team has to gamble,
   which is why real margins are wider than they'd be if every end were independent.</p>
   <h2>Accuracy</h2>
-  <p>Tested out of sample on 1,753 games from the last two seasons, with the models refit only on earlier games. 4-player: the
-  favourite won 68.8% of games and prices were calibrated (teams priced at 70% won about 70%); predicted totals averaged 11.4
-  against 11.6 actual. Mixed doubles: the favourite won 70.9%, totals calibrated. Live prices beat the same engine without
-  ratings at every stage of the game. One known weakness: 4-player favourites have covered the spread a bit less often than priced in the last
-  two seasons (about 54% covered when priced 60% at -1.5). That looks like recent seasons being closer than usual rather
-  than a fixable model error: in 2021-23 favourites covered more than priced.</p>
+  <p>Tested out of sample on 3,712 games over the last five seasons, with the models refit only on earlier games each
+  season. 4-player: the favourite won 71.5% and prices were calibrated; predicted totals averaged 11.7 against 11.8
+  actual. Mixed doubles: the favourite won 68.5%. Live prices beat the same engine without ratings at every stage. On 48
+  past 4-player tournaments simulated from the start, the eventual winner was given 27% on average (a random guess: 8%).
+  Weakest market: 4-player spreads at Grand Slams and in playoffs, where favourites cover a few points less often than
+  priced (elite fields are tight). Mixed doubles outrights have too few past events to judge.</p>
   <h2>Outrights</h2>
   <p>Each tournament is simulated ${N_SIMS.toLocaleString()} times from the current standings, playing out the remaining round robin
   and the playoff bracket.</p>

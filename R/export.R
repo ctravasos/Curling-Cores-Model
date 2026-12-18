@@ -22,6 +22,7 @@ model_json <- function(M) {
   list(levels = lv, baseline = baseline[1], coef = coef_list, edge_scale = M$end_model$edge_scale %||% 1,
        edge_scale10 = M$end_model$edge_scale10 %||% M$end_model$edge_scale %||% 1,
        spread_tau = M$end_model$spread_tau %||% 0,
+       margin_shrink = M$end_model$margin_shrink %||% 0, margin_shrink10 = M$end_model$margin_shrink10 %||% 0,
        concede = list(min_end = M$concede_model$min_end,
                       min_deficit = M$concede_model$min_deficit,
                       tab = lapply(1:2, function(h) lapply(1:dim(tab)[2], function(l) round(tab[, l, h], 6)))),

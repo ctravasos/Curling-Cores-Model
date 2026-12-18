@@ -47,18 +47,21 @@ games are rated, over 1,300 players.
 
 ## Accuracy (out of sample)
 
-`Rscript tests/accuracy.R` refits the models on games before each test season (2025-26, 2026-27) and scores every
-market the site publishes against simple baselines, using the site's own engine. Latest run (1,753 test games):
+`Rscript tests/accuracy.R` refits the models on games before each test season (2022-23 to 2026-27) and scores every
+market against simple baselines with the site's own engine; `Rscript tests/outrights.R` simulates past tournaments
+from the start. Latest run (3,712 games, 53 tournaments):
 
-| | 4-player | Mixed doubles |
+| | 4-player (2,803 games) | Mixed doubles (909 games) |
 |---|---|---|
-| Moneyline (favourite won / log loss, coin flip 0.693) | 68.8% / 0.579, calibrated | 70.9% / 0.583 |
-| Totals | mean 11.4 vs 11.6 actual; beats historical rate | mean 12.8 vs 12.9; calibrated |
-| Spread -1.5 (priced vs covered) | 60% vs 54%: favourites slightly rich in 2025-27 | 62% vs 62% |
+| Moneyline: favourite won / log loss (coin flip 0.693) | 71.5% / 0.553, calibrated | 68.5% / 0.592 |
+| Spread -1.5: priced vs covered | 60.6% vs 57.5% (Grand Slams 55% vs 50%) | 62.7% vs 59.7% |
+| Totals: predicted vs actual mean | 11.67 vs 11.77; far better than the historical rate | 12.82 vs 12.77 |
 | Live win probability | beats the no-ratings engine at every stage | same |
+| Outrights: probability given to the winner | 27% (uniform 8%); favourite won 48%, priced 43% | weak (5 events) |
 
-The end model is score-aware: a team well ahead with hammer has much bigger ends (the trailing team gambles), which
-is what makes real margins wider than independent ends would give.
+Kept after testing: score-aware end model, per-format Elo calibration (8 vs 10 ends), pregame margin calibration
+(4-player), faster mixed doubles ratings (K 40). Rejected: spread tilt, richer concession models (better at predicting
+concessions but no better prices), more off-season decay.
 
 ## Files
 

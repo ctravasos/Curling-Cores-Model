@@ -56,7 +56,8 @@ const mean = (xs) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 // ---------------------------------------------------------------- predictions
 const R = { team: newAcc(), mixed: newAcc() };
 function newAcc() {
-  return { ml: { y: [], coin: [], hammer: [], elo: [], model5050: [], modelH: [], yH: [], hammerH: [], eloH: [], modelHH: [] },
+  return { groups: {},
+           ml: { y: [], coin: [], hammer: [], elo: [], model5050: [], modelH: [], yH: [], hammerH: [], eloH: [], modelHH: [] },
            spread: { "1.5": { p: [], b: [], y: [] }, "2.5": { p: [], b: [], y: [] } },
            total: { p: [], b: [], y: [] }, rpsT: { m: [], b: [] }, rpsM: { m: [], b: [] }, mae: { m: [], b: [] },
            totMean: { m: [], y: [] }, sp8: { p: [], y: [] }, sp10: { p: [], y: [] },
@@ -74,6 +75,19 @@ for (const c of D.cases) {
   const hk = c.h === true ? "a" : c.h === false ? "b" : null;
   const p0 = E.priceGame(M, ratings, { end: 1, a: 0, b: 0, hammer: null }, opt);
   const ph = hk ? E.priceGame(M, ratings, { end: 1, a: 0, b: 0, hammer: hk }, opt) : p0;
+
+  // Breakdowns: moneyline (hammer known when available), favourite -1.5, total at the usual line
+  {
+    const pm = hk ? ph.pA : p0.pA, fA = pm >= 0.5, fm = fA ? c.sa - c.sb : c.sb - c.sa;
+    const sp = fA ? ph.spread(-1.5) : 1 - ph.spread(1.5);
+    const L = Math.floor(B.mean_total) + 0.5;
+    const keys = [`pool: ${c.pool}`, `source: ${c.src}`, `stage: ${c.stage}`, `season: ${c.season}-${String((c.season + 1) % 100).padStart(2, "0")}`];
+    for (const k of keys) {
+      const G = (A.groups[k] = A.groups[k] || { ml: [], mly: [], sp: [], spy: [], to: [], toy: [], tm: [], ty: [] });
+      G.ml.push(pm); G.mly.push(y); G.sp.push(sp); G.spy.push(fm > 1.5 ? 1 : 0);
+      G.to.push(ph.over(L)); G.toy.push(c.sa + c.sb > L ? 1 : 0); G.tm.push(ph.expTotal); G.ty.push(c.sa + c.sb);
+    }
+  }
 
   // Moneyline: all games (hammer unknown) and the subset with hammer known
   A.ml.y.push(y); A.ml.coin.push(0.5); A.ml.model5050.push(p0.pA);
@@ -150,6 +164,11 @@ for (const [fmt, A] of Object.entries(R)) {
     live: Object.fromEntries(Object.entries(A.live).map(([k, v]) => [k, { model: score(v.p, v.y), no_ratings: score(v.peq, v.y) }])),
     live_all: { model: score(A.liveAll.p, A.liveAll.y), no_ratings: score(A.liveAll.peq, A.liveAll.y) },
     calibration_live: calibFav(A.liveAll.p, A.liveAll.y),
+    breakdown: Object.fromEntries(Object.entries(A.groups).sort().map(([k, G]) => [k, {
+      n: G.mly.length, ml_logloss: score(G.ml, G.mly).logloss, fav_won: score(G.ml, G.mly).accuracy,
+      fav_priced: mean(G.ml.map((p) => Math.max(p, 1 - p))),
+      spread_priced: mean(G.sp), spread_covered: mean(G.spy), spread_brier: score(G.sp, G.spy).brier,
+      total_pred: mean(G.tm), total_actual: mean(G.ty), total_brier: score(G.to, G.toy).brier }])),
   };
   out[fmt] = s;
 }
@@ -182,6 +201,9 @@ for (const [fmt, s] of Object.entries(out)) {
     const v = s.live[k]; if (!v) continue;
     console.log(`  ${k.padEnd(15)} model ${f3(v.model.logloss)} ${pc(v.model.accuracy)}   no ratings ${f3(v.no_ratings.logloss)} ${pc(v.no_ratings.accuracy)}   n=${v.model.n}`);
   }
+  console.log("\nBreakdown                 n   ML logloss  fav priced/won   -1.5 priced/covered   total pred/actual");
+  for (const [k, b] of Object.entries(s.breakdown))
+    console.log(`  ${k.padEnd(22)} ${String(b.n).padStart(4)}   ${f3(b.ml_logloss)}     ${pc(b.fav_priced)} / ${pc(b.fav_won)}    ${pc(b.spread_priced)} / ${pc(b.spread_covered)}        ${b.total_pred.toFixed(2)} / ${b.total_actual.toFixed(2)}`);
   console.log("  calibration (live):");
   s.calibration_live.forEach((b) => console.log(`    ${b.bin}  n=${String(b.n).padStart(5)}  priced ${pc(b.predicted)}  won ${pc(b.actual)}`));
 }

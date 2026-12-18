@@ -143,7 +143,25 @@
       const f1 = run(true), f2 = run(false);
       final = f1.map((v, i) => 0.5 * v + 0.5 * f2[i]);
     }
-    return summarise(final, M.max_score + 1);
+    // Pregame margin calibration per game length (fitted in R; see compress_margins)
+    const S = M.max_score + 1;
+    const pregame = state.end === 1 && state.a === 0 && state.b === 0;
+    const w = endsTotal >= 10 ? (M.margin_shrink10 || 0) : (M.margin_shrink || 0);
+    return summarise(pregame && w ? compressMargins(final, S, w) : final, S);
+  }
+
+  // Move a share w of every final score decided by 2+ to the same total, same winner,
+  // smallest-margin score. Moneyline and totals unchanged; mirrors compress_margins() in R.
+  function compressMargins(final, S, w) {
+    const out = Float64Array.from(final);
+    for (let a = 0; a < S; a++) for (let b = 0; b < S; b++) {
+      const p = final[a * S + b], m = a - b, t = a + b;
+      if (!p || Math.abs(m) <= 1) continue;
+      const tm = t % 2 === 1 ? 1 : 2;
+      const na = m > 0 ? (t + tm) / 2 : (t - tm) / 2, nb = t - na;
+      out[a * S + b] -= w * p; out[na * S + nb] += w * p;
+    }
+    return out;
   }
 
   function summarise(final, S) {

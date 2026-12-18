@@ -12,6 +12,7 @@
 
 INIT_RATING <- 1500
 K_FACTOR    <- 24
+MD_K_FACTOR <- 40   # mixed doubles: fewer games per player, so ratings need to move faster (backtested: 40 beat 24)
 HAMMER_ELO  <- 70   # ~ +10% win prob at even strength; refit later
 
 elo_expect <- function(r_a, r_b) 1 / (1 + 10^((r_b - r_a) / 400))

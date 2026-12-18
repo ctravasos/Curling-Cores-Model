@@ -149,7 +149,7 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   # 2/3 vs 1/3). Doubles performance is an Elo on doubles games only, starting
   # at 1500 (average) for everyone, so a player with no doubles games gets a
   # third of their 4-player edge, not all of it.
-  elo_md <- run_elo(rated, md_lu, blend = list(other = ratings_t, w = MD_WEIGHT))
+  elo_md <- run_elo(rated, md_lu, k = MD_K_FACTOR, blend = list(other = ratings_t, w = MD_WEIGHT))
   perf <- elo_md$ratings
   all_ids <- union(names(ratings_t), names(perf))
   p_all <- setNames(rep(INIT_RATING, length(all_ids)), all_ids); p_all[names(perf)] <- perf

@@ -170,6 +170,10 @@ apply_engine_calibration <- function(end_model, concede_model, blank_keeps, game
       calibrate_edge_scale(end_model, concede_model, blank_keeps, 10L, slope = s10) else end_model$edge_scale
     end_model$elo_slope <- c(`8` = s8, `10` = s10)
     end_model$spread_tau <- 0
+    # 4-player only: in mixed doubles it fixed -1.5 but overshot -2.5 out of sample
+    end_model$margin_shrink   <- if (blank_keeps) fit_margin_shrink(end_model, concede_model, blank_keeps, games, hist, 8L) else 0
+    end_model$margin_shrink10 <- if (blank_keeps && any(games$n_reg_ends >= 10))
+      fit_margin_shrink(end_model, concede_model, blank_keeps, games, hist, 10L) else 0
     return(end_model)
   }
   g <- merge(games, hist[, c("match_id", "rating_a", "rating_b")], by = "match_id")
@@ -178,6 +182,36 @@ apply_engine_calibration <- function(end_model, concede_model, blank_keeps, game
   end_model$edge_scale <- cal$edge_scale; end_model$spread_tau <- cal$spread_tau
   end_model$calibration <- cal$targets
   end_model
+}
+
+# Fit the pregame margin shrink for one game length: by rating-gap band, match
+# the favourite's actual -1.5 cover rate over the most recent `years` of
+# training games of that length. 0 = no change.
+fit_margin_shrink <- function(end_model, concede_model, blank_keeps, games, hist, ends_total, years = 2) {
+  g <- merge(games, hist[, c("match_id", "rating_a", "rating_b")], by = "match_id")
+  g <- g[g$n_reg_ends == ends_total & !is.na(g$score_a) & !is.na(g$rating_a) & !is.na(g$rating_b), ]
+  if (!nrow(g)) return(0)
+  g <- g[g$date >= max(g$date) - round(365.25 * years), ]
+  if (nrow(g) < 300) return(0)
+  conc <- make_concede_fn(concede_model)
+  gap <- abs(g$rating_a - g$rating_b)
+  fm <- ifelse(g$rating_a >= g$rating_b, g$score_a - g$score_b, g$score_b - g$score_a)
+  band <- cut(gap, c(0, 75, 150, 250, Inf), include.lowest = TRUE)
+  finals <- list(); targets <- numeric(0); ns <- numeric(0)
+  for (bd in levels(band)) {
+    i <- band == bd
+    if (sum(i) < 40) next
+    e <- mean(gap[i]); lvl <- mean((g$rating_a[i] + g$rating_b[i]) / 2) - INIT_RATING
+    da <- make_end_dist(end_model, e, lvl, ends_total); db <- make_end_dist(end_model, -e, lvl, ends_total)
+    finals[[length(finals) + 1]] <-
+      0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = TRUE), da, db, conc, blank_keeps = blank_keeps) +
+      0.5 * simulate_final(ends_total, list(end = 1, a = 0, b = 0, hammer_a = FALSE), da, db, conc, blank_keeps = blank_keeps)
+    targets <- c(targets, mean(fm[i] > 1.5)); ns <- c(ns, sum(i))
+  }
+  if (!length(finals)) return(0)
+  mm <- outer(0:MAX_SCORE, 0:MAX_SCORE, "-")
+  loss <- function(w) sum(ns * (vapply(finals, function(f) sum(compress_margins(f, w)[mm > 1.5]), 0) - targets)^2)
+  optimize(loss, c(0, 0.5))$minimum
 }
 
 # Concession training table: one row per (game, end k >= 2) where the score

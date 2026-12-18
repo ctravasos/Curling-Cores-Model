@@ -100,6 +100,26 @@ simulate_final <- function(ends_total, start, end_dist_a, end_dist_b,
   final
 }
 
+# Pregame margin calibration (mirror of compressMargins in engine.js): move a
+# share w of every final score decided by 2+ to the score with the same total,
+# the same winner and the smallest possible margin. Moneyline and totals are
+# unchanged; only the margin (spread) distribution narrows.
+compress_margins <- function(final, w) {
+  if (is.null(w) || !w) return(final)
+  S <- nrow(final); out <- final
+  for (a in 0:(S - 1)) for (b in 0:(S - 1)) {
+    p <- final[a + 1, b + 1]; m <- a - b; t <- a + b
+    if (p == 0 || abs(m) <= 1) next
+    tm <- if (t %% 2 == 1) 1 else 2
+    na <- if (m > 0) (t + tm) / 2 else (t - tm) / 2; nb <- t - na
+    out[a + 1, b + 1] <- out[a + 1, b + 1] - w * p
+    out[na + 1, nb + 1] <- out[na + 1, nb + 1] + w * p
+  }
+  out
+}
+margin_shrink_for <- function(end_model, ends_total)
+  if (ends_total >= 10) (end_model$margin_shrink10 %||% 0) else (end_model$margin_shrink %||% 0)
+
 # Turn a probability into fair American odds.
 to_american <- function(p) {
   ifelse(p <= 0 | p >= 1, NA_real_,
