@@ -16,7 +16,7 @@ let DATA = null;
 let TEAM = {};               // id -> team (club teams + mixed doubles pairs)
 const N_SIMS = 10000;
 const FMTS = [["men", "Men"], ["women", "Women"], ["mixed", "Mixed doubles"]];
-// Team slots in throwing order: the last thrower (often the skip) first; the back end counts 30% more
+// Team slots in throwing order: the last thrower (often the skip) first; weights rise 1.04 -> 1.25 toward the back end
 const SLOTS = { team: ["Fourth", "Third", "Second", "Lead"], mixed: ["Woman", "Man"] };
 const POS_ORDER = { SKIP: 0, FOURTH: 0, THIRD: 1, SECOND: 2, LEAD: 3, FEMALE: 0, MALE: 1 };
 
@@ -562,9 +562,9 @@ function viewAbout() {
   games since 2014.</p>
   <h2>Ratings are individual</h2>
   <p>Every player has their own Elo rating. A team rating is a weighted average of its four players (two in mixed doubles), so a
-  substitute, a new national line-up or a custom team in the pricer is rated straight away. The back end (third and last
-  thrower) counts 30% more than lead and second, and takes a bigger share of each result. Players with only a few games count
-  less, and new players' ratings catch up faster. All of this was chosen by backtesting. Results from the last 4 years count in full, 5-8 years ago
+  substitute, a new national line-up or a custom team in the pricer is rated straight away. Each position counts a little
+  more than the one before (lead 1.04, second 1.09, third 1.16, last thrower 1.25), and heavier positions take a bigger share
+  of each result. Players with only a few games count less, and new players' ratings catch up faster. Results from the last 4 years count in full, 5-8 years ago
   half, 9-12 years ago a quarter. Mixed doubles rating = two-thirds doubles results + one-third 4-player rating. Until an
   international event publishes line-ups, each country is assumed to send its four best active players.</p>
   <h2>From ratings to prices</h2>
