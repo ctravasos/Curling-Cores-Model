@@ -64,10 +64,11 @@ add_slots <- function(lineups) {
 
 # Team rating weights (tuned by backtest, see tests): by throwing slot, and by
 # sample size (players with few games count less: weight (n+1)/(n+1+SHRINK_K)).
-# Tuned by backtest (4-player games since 2022, log loss 0.5662 -> 0.5628): the back
-# end (third + last thrower) counts 30% more and owns more of each result; a player's
-# weight in the team grows with experience; new players' ratings catch up faster.
-POS_W    <- c(1, 1, 1.3, 1.3) # lead, second, third, fourth thrower
+# Position weights rise exponentially from lead to last thrower (user's spec,
+# 2026-12-18; backtest log loss 0.5630, same as the earlier flat 1/1/1.3/1.3). Players
+# in heavier slots also own more of each result; a player's weight in the team grows
+# with experience; new players' ratings catch up faster.
+POS_W    <- c(1.04, 1.09, 1.16, 1.25) # lead, second, third, fourth thrower
 SHRINK_K <- 20
 POS_UPDATE <- TRUE            # updates shared by position weight (players in heavier slots move more)
 PROV_C   <- 1                 # extra update speed for new players: K * (1 + PROV_C * 10 / (10 + n))
