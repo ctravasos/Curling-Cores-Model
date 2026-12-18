@@ -118,7 +118,8 @@ for (y in TEST_SEASONS) {
 
   # Mixed doubles, with 4-player ratings frozen at the season start
   other <- unlist(unname(lapply(split(tr, tr$pool), function(g) run_elo(g, tl)$ratings)))
-  hm <- run_elo(mg, ml, k = MD_K_FACTOR, blend = list(other = other, w = MD_WEIGHT))$history
+  hm <- run_elo(mg, ml, k = MD_K_FACTOR, blend = list(other = other, w = MD_WEIGHT),
+                pos_update = FALSE, prov_c = MD_PROV_C, shrink_k = MD_SHRINK_K)$history
   hm$match_id <- as.character(hm$match_id)
   mtr <- mg[mg$date < s0, ]
   mte <- mg[mg$date >= s0 & mg$date < s1 & !is.na(mg$score_a), ]

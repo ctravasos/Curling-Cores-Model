@@ -186,10 +186,11 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
     if (fmt_key == "mixed") {
       r <- M$ratings[lu]; s <- M$seed[lu]
       r[is.na(r)] <- s[is.na(r)]; r[is.na(r)] <- INIT_RATING
-      return(mean(r))
+      return(team_rating(lu, setNames(r, lu), n_games = M$n_games, pos_w = c(1, 1, 1, 1), shrink_k = MD_SHRINK_K))
     }
-    team_rating(lu, M$ratings)
+    team_rating(lu, M$ratings, n_games = M$n_games, ordered = TRUE)
   }
+  ord <- function(ids) if (fmt_key == "mixed" || is.null(M$slot_map)) as.character(ids) else order_lineup(ids, M$slot_map)
 
   # Pools: mixed doubles session names "Session A1"/"B1" etc. Each team only plays its pool.
   pool_of <- setNames(rep("all", length(team_ids)), team_ids)
@@ -212,7 +213,7 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
   teams <- lapply(team_ids, function(tid) {
     lu <- lineup_of(tid)
     list(id = as.character(tid), name = unname(name_of[as.character(tid)]),
-         rating = round(rating_of(lu$ids), 1), lineup = I(as.character(lu$ids)), projected = lu$projected,
+         rating = round(rating_of(ord(lu$ids)), 1), lineup = I(ord(lu$ids)), projected = lu$projected,
          group = unname(pool_of[as.character(tid)]))
   })
   team_by_id <- setNames(teams, vapply(teams, function(t) t$id, ""))
@@ -224,7 +225,7 @@ event_from_games <- function(eg, lineups, M, fmt_key, division, today, projected
     lu_a <- lu_b <- character(0)
     if (!tbd) {
       lu <- lu_ev[lu_ev$match_id == x$match_id, ]
-      lu_a <- as.character(lu$player_id[lu$side == "a"]); lu_b <- as.character(lu$player_id[lu$side == "b"])
+      lu_a <- ord(lu$player_id[lu$side == "a"]); lu_b <- ord(lu$player_id[lu$side == "b"])
       # No line-up for this game yet: use the team's event line-up
       if (!length(lu_a)) lu_a <- team_by_id[[as.character(x$team_a_id)]]$lineup %||% character(0)
       if (!length(lu_b)) lu_b <- team_by_id[[as.character(x$team_b_id)]]$lineup %||% character(0)

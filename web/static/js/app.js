@@ -16,7 +16,8 @@ let DATA = null;
 let TEAM = {};               // id -> team (club teams + mixed doubles pairs)
 const N_SIMS = 10000;
 const FMTS = [["men", "Men"], ["women", "Women"], ["mixed", "Mixed doubles"]];
-const SLOTS = { team: ["Skip", "Third", "Second", "Lead"], mixed: ["Woman", "Man"] };
+// Team slots in throwing order: the last thrower (often the skip) first; the back end counts 30% more
+const SLOTS = { team: ["Fourth", "Third", "Second", "Lead"], mixed: ["Woman", "Man"] };
 const POS_ORDER = { SKIP: 0, FOURTH: 0, THIRD: 1, SECOND: 2, LEAD: 3, FEMALE: 0, MALE: 1 };
 
 // ---------------------------------------------------------------- helpers
@@ -49,7 +50,8 @@ const NOC = { CAN: "Canada", SCO: "Scotland", SUI: "Switzerland", SWE: "Sweden",
 const nocName = (n) => NOC[n] || n || "";
 
 function teamRating(ids, fmt) {
-  return E.teamRating(ids, DATA.players, modelFor(fmt).init_rating, rKey(fmt));
+  const M = modelFor(fmt);
+  return E.teamRating(ids, DATA.players, M.init_rating, rKey(fmt), M);
 }
 
 // ---------------------------------------------------------------- boot + routing
@@ -559,8 +561,10 @@ function viewAbout() {
   Built from game results only: no sportsbook lines go in. ${T.n_games.toLocaleString()} 4-player and ${X.n_games.toLocaleString()} mixed doubles
   games since 2014.</p>
   <h2>Ratings are individual</h2>
-  <p>Every player has their own Elo rating. A team is the average of its four players (two in mixed doubles), so a substitute, a new
-  national line-up or a custom team in the pricer is rated straight away. Results from the last 4 years count in full, 5-8 years ago
+  <p>Every player has their own Elo rating. A team rating is a weighted average of its four players (two in mixed doubles), so a
+  substitute, a new national line-up or a custom team in the pricer is rated straight away. The back end (third and last
+  thrower) counts 30% more than lead and second, and takes a bigger share of each result. Players with only a few games count
+  less, and new players' ratings catch up faster. All of this was chosen by backtesting. Results from the last 4 years count in full, 5-8 years ago
   half, 9-12 years ago a quarter. Mixed doubles rating = two-thirds doubles results + one-third 4-player rating. Until an
   international event publishes line-ups, each country is assumed to send its four best active players.</p>
   <h2>From ratings to prices</h2>

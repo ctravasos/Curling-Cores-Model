@@ -110,11 +110,26 @@
 
   // Team rating = mean of the line-up's individual ratings. key = "rating" (4-player)
   // or "rating_md" (mixed doubles).
-  function teamRating(lineup, players, init, key = "rating") {
+  // Optional model M: weights as in R team_rating(). A 4-player line-up is ordered
+  // fourth (last thrower) / third / second / lead and weighted M.pos_w (lead..fourth);
+  // each player is also weighted by experience (games + 1) / (games + 1 + M.shrink_k).
+  function teamRating(lineup, players, init, key = "rating", M = null) {
     if (!lineup || !lineup.length) return init;
-    let s = 0;
-    for (const id of lineup) { const p = players[String(id)]; s += p ? (p[key] ?? p.rating) : init; }
-    return s / lineup.length;
+    const gkey = key === "rating_md" ? "games_md" : "games";
+    let s = 0, ws = 0;
+    lineup.forEach((id, i) => {
+      const p = players[String(id)];
+      const r = p ? (p[key] ?? p.rating) : init;
+      let w = 1;
+      if (M) {
+        const pw = M.pos_w || [1, 1, 1, 1];
+        w = lineup.length === 4 ? pw[3 - i] : pw.reduce((a, b) => a + b, 0) / pw.length;
+        const g = p ? (p[gkey] || 0) : 0, k = M.shrink_k || 0;
+        if (k > 0) w *= (g + 1) / (g + 1 + k);
+      }
+      s += w * r; ws += w;
+    });
+    return s / ws;
   }
 
   // Main entry. M = one format's model (data.models.team or data.models.mixed).

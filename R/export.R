@@ -28,6 +28,9 @@ model_json <- function(M) {
                       tab = lapply(1:2, function(h) lapply(1:dim(tab)[2], function(l) round(tab[, l, h], 6)))),
        ends_total = 8L, init_rating = INIT_RATING, max_score = MAX_SCORE,
        blank_keeps = isTRUE(M$blank_keeps), n_games = nrow(M$games),
+       # Team rating weights (same as R team_rating): line-up ordered fourth/third/second/lead
+       pos_w = if (isTRUE(M$blank_keeps)) POS_W else c(1, 1, 1, 1),
+       shrink_k = if (isTRUE(M$blank_keeps)) SHRINK_K else MD_SHRINK_K,
        data_through = format(max(M$games$date, na.rm = TRUE)))
 }
 
@@ -58,10 +61,10 @@ team_list <- function(M, today) {
   yr <- long[long$date >= today - 365, ]
   lapply(seq_len(nrow(last)), function(i) {
     t <- last[i, ]
-    lu <- lu_of(t)
+    lu <- order_lineup(lu_of(t), M$slot_map %||% character(0))
     rec <- yr[yr$team_id == t$team_id, ]
     list(id = as.character(t$team_id), name = t$team, pool = t$pool,
-         rating = round(team_rating(lu, M$ratings), 1),
+         rating = round(team_rating(lu, M$ratings, n_games = M$n_games, ordered = TRUE), 1),
          lineup = I(as.character(lu)), w = sum(rec$won), l = sum(!rec$won), last_game = format(t$date))
   })
 }
@@ -90,7 +93,8 @@ mixed_list <- function(Mm, reg, today) {
     rec <- long[long$pair == u$pair & long$date >= today - 365, ]
     list(id = paste0("md:", u$pair), name = sprintf("%s (%s)", u$country, paste(surname(ids), collapse = " / ")),
          country = u$country, noc = u$noc, pool = "mixed",
-         rating = round(team_rating(ids, Mm$ratings, init = INIT_RATING), 1),
+         rating = round(team_rating(ids, Mm$ratings, init = INIT_RATING, n_games = Mm$n_games,
+                                    pos_w = c(1, 1, 1, 1), shrink_k = MD_SHRINK_K), 1),
          lineup = I(as.character(ids)), w = sum(rec$won), l = sum(!rec$won), last_game = format(u$date))
   })
 }

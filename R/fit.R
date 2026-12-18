@@ -106,14 +106,15 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   gs <- cl$games; gs$conceded_game <- gs$conceded_game %||% NA
   team_games <- gs[, GAME_COLS]
   team_lu <- data.frame(match_id = as.character(cl$lineups$match_id), side = cl$lineups$side,
-                        player_id = as.character(cl$lineups$player_id))
+                        player_id = as.character(cl$lineups$player_id), position = cl$lineups$position)
   team_games$match_id <- as.character(team_games$match_id)
   if (!is.null(wt$games)) {
     wtg <- fill_scores_from_ends(wt$games[wt$games$completed, ], wt$ends)
     wtg <- wtg[!is.na(wtg$score_a) & wtg$match_id %in% wcf_ids$match_id, ]
     team_games <- rbind(team_games, wtg[, GAME_COLS])
-    team_lu <- rbind(team_lu, wcf_ids[wcf_ids$match_id %in% wtg$match_id, c("match_id", "side", "player_id")])
+    team_lu <- rbind(team_lu, wcf_ids[wcf_ids$match_id %in% wtg$match_id, c("match_id", "side", "player_id", "position")])
   }
+  team_lu <- add_slots(team_lu)                       # throwing slot 4..1 for position weights
   elo_t <- lapply(split(team_games, team_games$pool), run_elo, lineups = team_lu)
   ratings_t <- unlist(unname(lapply(elo_t, `[[`, "ratings")))
   n_t       <- unlist(unname(lapply(elo_t, `[[`, "n_games")))
@@ -149,7 +150,9 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
   # 2/3 vs 1/3). Doubles performance is an Elo on doubles games only, starting
   # at 1500 (average) for everyone, so a player with no doubles games gets a
   # third of their 4-player edge, not all of it.
-  elo_md <- run_elo(rated, md_lu, k = MD_K_FACTOR, blend = list(other = ratings_t, w = MD_WEIGHT))
+  # Mixed doubles: no position weights; smaller new-player boost (tested: better calibrated)
+  elo_md <- run_elo(rated, md_lu, k = MD_K_FACTOR, blend = list(other = ratings_t, w = MD_WEIGHT),
+                    pos_update = FALSE, prov_c = MD_PROV_C, shrink_k = MD_SHRINK_K)
   perf <- elo_md$ratings
   all_ids <- union(names(ratings_t), names(perf))
   p_all <- setNames(rep(INIT_RATING, length(all_ids)), all_ids); p_all[names(perf)] <- perf
@@ -203,9 +206,11 @@ fit_everything <- function(cl, d, wt, wm, wlu, cb = NULL) {
                      c(team_lu$player_id, md_lu$player_id), max)
   meta$last_game <- as.Date(last_any[meta$player_id])
 
+  M$slot_map <- latest_slots(team_lu, team_games)
   list(team = M, mixed = Mm, registry = reg, wcf_lineups = wcf_ids, players = meta, wt = wt, wm = wm)
 }
 
+MD_PROV_C <- 0.5; MD_SHRINK_K <- 15
 MD_WEIGHT <- 2/3     # mixed doubles rating: 2/3 doubles performance + 1/3 4-player (user spec)
 
 # Back-compat for Curling.Rmd: 4-player from Grand Slam only

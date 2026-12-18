@@ -59,7 +59,8 @@ from the start. Latest run (3,712 games, 53 tournaments):
 | Live win probability | beats the no-ratings engine at every stage | same |
 | Outrights: probability given to the winner | 27% (uniform 8%); favourite won 48%, priced 43% | weak (5 events) |
 
-Kept after testing: score-aware end model, per-format Elo calibration (8 vs 10 ends), pregame margin calibration
+Kept after testing: team weights (back end x1.3 with position-shared updates, experience weighting, faster-learning new
+players), score-aware end model, per-format Elo calibration (8 vs 10 ends), pregame margin calibration
 (4-player), faster mixed doubles ratings (K 40). Rejected: spread tilt, richer concession models (better at predicting
 concessions but no better prices), more off-season decay.
 
