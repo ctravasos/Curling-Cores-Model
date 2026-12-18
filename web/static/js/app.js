@@ -22,10 +22,11 @@ const POS_ORDER = { SKIP: 0, FOURTH: 0, THIRD: 1, SECOND: 2, LEAD: 3, FEMALE: 0,
 // ---------------------------------------------------------------- helpers
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (p) => (100 * p).toFixed(1) + "%";
-const odds = (p) => E.fmtAmerican(p);
+// Every price shows fair American odds with fair decimal odds beside it
+const odds = (p) => `${E.fmtAmerican(p)}<span class="dec">${E.fmtDecimal(p)}</span>`;
 const MIN_OUT = 0.001;
 const pctOut = (p) => (p < MIN_OUT ? "<0.1%" : pct(p));
-const oddsOut = (p) => (p < MIN_OUT ? "+50000" : odds(p));
+const oddsOut = (p) => (p < MIN_OUT ? `+50000<span class="dec">501</span>` : odds(p));
 const signed = (x, d = 1) => (x > 0 ? "+" : "") + x.toFixed(d);
 const fmtDate = (s) => new Date(s + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 const fmtRange = (a, b) => (a === b ? fmtDate(a) : `${fmtDate(a)} – ${fmtDate(b)}`);
@@ -239,7 +240,7 @@ function viewEvent(q) {
     out = `<div class="card"><div class="card-head"><b>To win the event</b>
         <span class="muted small">${N_SIMS.toLocaleString()} simulations · top ${ev.format.qualify} make playoffs${ev.format.byes ? `, top ${ev.format.byes} bye to semis` : ""}${proj ? ` · ${proj} line-ups projected` : ""}</span></div>
       <div class="table-wrap"><table class="table"><thead><tr><th>Team</th><th class="num">Rating</th><th class="num">W–L</th>
-        <th class="num">Win</th><th class="num">American</th><th class="num">Final</th><th class="num">Semis</th><th class="num">Playoffs</th></tr></thead>
+        <th class="num">Win</th><th class="num">Fair odds</th><th class="num">Final</th><th class="num">Semis</th><th class="num">Playoffs</th></tr></thead>
         <tbody>${rows}</tbody></table></div></div>`;
   }
   // Games: upcoming first (priced), then results
@@ -575,6 +576,10 @@ function viewAbout() {
   past 4-player tournaments simulated from the start, the eventual winner was given 27% on average (a random guess: 8%).
   Weakest market: 4-player spreads at Grand Slams and in playoffs, where favourites cover a few points less often than
   priced (elite fields are tight). Mixed doubles outrights have too few past events to judge.</p>
+  <h2>Odds formats</h2>
+  <p>Every price is shown as a probability, fair American odds and fair decimal odds (e.g. 67.6% = −208 · 1.48). Fair means
+  no margin: decimal = 1 / probability. A book's price has its margin built in, so compare after removing it, or treat any
+  book price above our fair decimal as value.</p>
   <h2>Outrights</h2>
   <p>Each tournament is simulated ${N_SIMS.toLocaleString()} times from the current standings, playing out the remaining round robin
   and the playoff bracket.</p>

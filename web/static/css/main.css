@@ -178,3 +178,8 @@ button.link { background: none; border: none; color: var(--text); text-decoratio
   .gtable td:first-child { width: auto; }
 }
 .price-ctrls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* Decimal odds beside American odds */
+.dec { margin-left: 6px; font-weight: 600; color: var(--muted); font-size: .9em; }
+.dec::before { content: "· "; }
+.table .big .dec { color: #c9cfd8; }

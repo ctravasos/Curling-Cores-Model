@@ -187,6 +187,13 @@
     return p >= 0.5 ? -100 * p / (1 - p) : 100 * (1 - p) / p;
   }
 
+  // Fair decimal odds (European books): 1 / p. Two decimals; whole numbers above 100.
+  function fmtDecimal(p) {
+    if (!(p > 0 && p < 1)) return "—";
+    const d = 1 / p;
+    return d >= 100 ? d.toFixed(0) : d.toFixed(2);
+  }
+
   function fmtAmerican(p) {
     const o = american(p);
     if (o === null) return "—";
@@ -287,7 +294,7 @@
     };
   }
 
-  const api = { endDist, simulateFinal, priceGame, teamRating, american, fmtAmerican, summarise,
+  const api = { endDist, simulateFinal, priceGame, teamRating, american, fmtAmerican, fmtDecimal, summarise,
                 simulateTournament, mulberry32 };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.CurlingEngine = api;
